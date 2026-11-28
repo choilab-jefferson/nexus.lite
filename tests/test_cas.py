@@ -337,3 +337,77 @@ def test_index_lives_next_to_the_blobs_and_reads_the_legacy_path(tmp_path):
     legacy.parent.mkdir(parents=True)
     legacy.write_text('{"x": {"y": "z"}}')
     assert cas._load_index(ws) == {"x": {"y": "z"}}
+
+
+# ---- external-reader API: __all__, provenance version, CLI root/refs, tmp-file skipping ----
+def test_all_has_required_names():
+    from nexus_lite import locations
+    assert {"get", "read_manifest", "ref_get", "ref_list", "put", "build_provenance", "PROVENANCE_VERSION",
+            "provenance_version"} <= set(cas.__all__)
+    assert {"by_artifact_id", "by_sha256", "load", "record", "record_many", "forget", "SCHEMA"} <= set(locations.__all__)
+    assert all(hasattr(cas, n) for n in cas.__all__) and all(hasattr(locations, n) for n in locations.__all__)
+
+
+def test_provenance_version():
+    assert cas.PROVENANCE_VERSION == 1
+    assert cas.build_provenance(task_id="t", commit="c", created_at="x", producer={})["version"] == 1
+    legacy = {"schema": 1, "files": {}, "provenance": {"task_id": "t"}}  # no version key
+    sha = cas.put(json.dumps(legacy).encode())
+    doc = cas.read_manifest(sha)
+    assert doc["schema"] == 1 and cas.provenance_version(doc) == 0
+    assert cas.provenance_version({"schema": 1, "files": {}}) is None
+    new = cas.put_manifest({}, provenance=cas.build_provenance(task_id="t", commit="c", created_at="x", producer={}))
+    assert cas.provenance_version(cas.read_manifest(new)) == 1
+
+
+def test_ref_list_skips_tmp_and_bad_refs(ws):
+    sha = cas.put_manifest({})
+    cas.ref_set("ns/a", sha)
+    d = ws / "cas" / "refs" / "ns"
+    (d / ".a.1.2.tmp").write_text(sha + "\n")  # in-flight temp of ref_set
+    (d / "partial").write_text("abc")  # not 64 chars
+    assert cas.ref_list("ns") == {"ns/a": sha} and cas.ref_get("ns/partial") is None
+
+
+def test_cli_artifacts_root_refs(ws, capsys):
+    from nexus_lite import cli
+    sha = cas.put_manifest({})
+    cas.ref_set("ns/a", sha)
+    cas.ref_set("other/b", sha)
+    capsys.readouterr()
+    assert cli.main(["artifacts", "root", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"root": str(ws.resolve() / "cas")}
+    assert cli.main(["artifacts", "root"]) == 0
+    assert capsys.readouterr().out.strip() == str(ws.resolve() / "cas")
+    assert cli.main(["artifacts", "refs", "ns"]) == 0
+    assert capsys.readouterr().out.strip() == f"ns/a {sha}"
+    assert cli.main(["artifacts", "refs", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ns/a": sha, "other/b": sha}
+
+
+def test_cli_artifacts_show_export(ws, capsys, monkeypatch):
+    from nexus_lite import cli
+    m1 = cas.put_manifest({"a": cas.put(b"x")})
+    m2 = cas.put_manifest({"b": cas.put(b"y")}, provenance={"version": 1, "parent": m1})
+    cas.ref_set("ns/a", m2)
+    capsys.readouterr()
+    assert cli.main(["artifacts", "show", m2]) == 0
+    assert json.loads(capsys.readouterr().out) == cas.read_manifest(m2)
+    assert cli.main(["artifacts", "show", "0" * 64]) == 1
+    assert "cannot read manifest" in capsys.readouterr().err
+    monkeypatch.delenv("NEXUS_SENSITIVITY", raising=False)
+    assert cli.main(["artifacts", "export"]) == 2
+    capsys.readouterr()
+    assert cli.main(["artifacts", "export", "--json"]) == 0
+    b = json.loads(capsys.readouterr().out)
+    assert b["schema"] == 1 and b["refs"] == {"ns/a": m2} and list(b["manifests"]) == [m2]
+    assert b["sensitivity"] == "" and b["project_id"]
+    assert cli.main(["artifacts", "export", "--json", "--follow-parents"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["manifests"]) == {m1, m2}
+    assert cli.main(["artifacts", "export", "--json", "--namespace", "none"]) == 0
+    assert json.loads(capsys.readouterr().out)["manifests"] == {}
+    monkeypatch.setenv("NEXUS_SENSITIVITY", "phi")
+    assert cli.main(["artifacts", "export", "--json"]) == 1
+    assert "phi" in capsys.readouterr().err
+    assert cli.main(["artifacts", "export", "--json", "--allow-phi"]) == 0
+    assert json.loads(capsys.readouterr().out)["sensitivity"] == "phi"

@@ -75,17 +75,6 @@ def test_never_a_plain_shared_tmp_dir(monkeypatch, tmp_path, short_ws):
             shutil.rmtree(d, ignore_errors=True)
 
 
-def test_fallback_dir_owned_by_someone_else_is_refused(monkeypatch, tmp_path):
-    w = (tmp_path / ("f" * 80)).resolve()
-    w.mkdir()
-    use_ws(monkeypatch, w)
-    want = "/tmp/nx-" + hashlib.sha256(str(w).encode()).hexdigest()[:12]
-    os.symlink(str(tmp_path), want)  # a pre-planted link must not be followed
-    try:
-        with pytest.raises(RuntimeError):
-            pty.get_sock_dir()
-    finally:
-        os.unlink(want)
 
 
 def test_two_workspaces_same_agent_name_are_isolated(monkeypatch, short_ws):

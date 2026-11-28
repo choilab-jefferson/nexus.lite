@@ -46,13 +46,7 @@ from nexus_lite.memory import stm as stm_mod
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path, monkeypatch):
     """Isolate workspace and socket paths per test."""
-    ws = tmp_path / "nexus_ws"
-    socks = tmp_path / "socks"
-    ws.mkdir(parents=True, exist_ok=True)
-    socks.mkdir(parents=True, exist_ok=True)
-
-    monkeypatch.setenv("NEXUS_LITE_HOME", str(ws))
-    monkeypatch.setenv("NEXUS_LITE_SOCK_DIR", str(socks))
+    ws = Path(os.environ["NEXUS_LITE_DIR"])  # created + set by the autouse conftest _isolated_store
     monkeypatch.setenv("NEXUS_DELEGATION_DEPTH", "0")
 
     nl.init(ws)
@@ -456,17 +450,17 @@ def test_multi_agent_swarm_and_pipeline(isolated_env):
     specs = [
         {
             "task_id": "swarm-data-gen",
-            "cmd": "python3 -c 'import os, json; d=os.environ.get(\"NEXUS_ARTIFACT_DIR\", \".\"); open(os.path.join(d, \"data.json\"), \"w\").write(json.dumps({\"status\": \"ok\", \"worker\": 1})); print(\"SWARM_DATA_GENERATED\")'",
+            "cmd": "python3 -c 'import os, json; d=os.environ.get(\"NEXUS_TASK_DIR\", \".\"); open(os.path.join(d, \"data.json\"), \"w\").write(json.dumps({\"status\": \"ok\", \"worker\": 1})); print(\"SWARM_DATA_GENERATED\")'",
             "prompt": "Worker 1: generate dataset",
         },
         {
             "task_id": "swarm-calc-val",
-            "cmd": "python3 -c 'import os; d=os.environ.get(\"NEXUS_ARTIFACT_DIR\", \".\"); open(os.path.join(d, \"result.txt\"), \"w\").write(\"42\"); print(\"SWARM_CALC_DONE\")'",
+            "cmd": "python3 -c 'import os; d=os.environ.get(\"NEXUS_TASK_DIR\", \".\"); open(os.path.join(d, \"result.txt\"), \"w\").write(\"42\"); print(\"SWARM_CALC_DONE\")'",
             "prompt": "Worker 2: calculate value",
         },
         {
             "task_id": "swarm-report-gen",
-            "cmd": "python3 -c 'import os; d=os.environ.get(\"NEXUS_ARTIFACT_DIR\", \".\"); open(os.path.join(d, \"report.md\"), \"w\").write(\"# Swarm Report\\nMetrics ready.\"); print(\"SWARM_REPORT_READY\")'",
+            "cmd": "python3 -c 'import os; d=os.environ.get(\"NEXUS_TASK_DIR\", \".\"); open(os.path.join(d, \"report.md\"), \"w\").write(\"# Swarm Report\\nMetrics ready.\"); print(\"SWARM_REPORT_READY\")'",
             "prompt": "Worker 3: generate summary",
         },
     ]

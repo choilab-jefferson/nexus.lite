@@ -185,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_del.add_argument("--timeout", type=float, default=120.0, help="Timeout in seconds")
 
     # tasks
-    p_art = sub.add_parser("artifacts", help="Offline content-addressed artifact verbs (add, commit, status, diff)")
+    p_art = sub.add_parser("artifacts", help="Content-addressed artifact verbs (add, commit, status, diff, root, refs, show, export, push, pull, verify)")
     art_sub = p_art.add_subparsers(dest="art_subcommand")
     for _n, _h in (("add", "Stage files into the CAS"), ("commit", "Write ARTIFACT_MANIFEST.json for staged + committed files"),
                    ("status", "Show staged / changed files vs the last manifest"), ("diff", "Show per-file sha changes vs the last manifest")):
@@ -194,9 +194,34 @@ def build_parser() -> argparse.ArgumentParser:
         if _n == "add":
             _p.add_argument("paths", nargs="*", help="Relative paths to stage (default: all)")
 
+    _p = art_sub.add_parser("root", help="Print the CAS root directory (<ws>/cas)")
+    _p.add_argument("--json", action="store_true", help='Print {"root": ...}')
+    _p = art_sub.add_parser("refs", help="List CAS refs (name sha)")
+    _p.add_argument("namespace", nargs="?", default="", help="Only refs under this namespace")
+    _p.add_argument("--json", action="store_true", help="Print {ref: sha} as JSON")
+    _p = art_sub.add_parser("show", help="Print a stored manifest document by sha")
+    _p.add_argument("sha", help="Manifest sha256 (64 hex)")
+    _p.add_argument("--json", action="store_true", help="Compact JSON (default: indented; output is always JSON)")
+    _p = art_sub.add_parser("export", help="One JSON bundle of refs + every reachable manifest (offline catalog hand-off)")
+    _p.add_argument("--namespace", default="", help="Only refs under this namespace")
+    _p.add_argument("--json", action="store_true", help="Required: bundle is JSON")
+    _p.add_argument("--allow-phi", action="store_true", help="Export even when NEXUS_SENSITIVITY=phi")
+    _p.add_argument("--follow-parents", action="store_true", help="Also include manifests linked by provenance.parent")
+
+    for _n, _h in (("push", "Send refs + manifests + blobs to a rsync remote (host:path or dir)"),
+                   ("pull", "Fetch refs + manifests + blobs from a rsync remote"),
+                   ("verify", "Re-hash every remote object on the remote (sha256sum)")):
+        _p = art_sub.add_parser(_n, help=_h)
+        _p.add_argument("remote", help="host:path (ssh) or a local directory")
+        if _n != "verify":
+            _p.add_argument("--ref", default="", help="Only this ref or namespace (default: all)")
+        if _n == "push":
+            _p.add_argument("--allow-phi", action="store_true", help="Push even when NEXUS_SENSITIVITY=phi")
+
     sub.add_parser("tasks", help="List tasks (reaps stale 'running' rows first)")
     sub.add_parser("agent", help="agent run NAME -- COMMAND: run a command once per bus message (see `nexus-lite agent -h`)")
     sub.add_parser("ballot", help="ballot open/cast/status: agreement among agents done by code (see `nexus-lite ballot -h`)")
+    sub.add_parser("ledger", help="Step ledger: step/begin/mark/commit (see `nexus-lite ledger -h`)")
     sub.add_parser("job", help="Detached jobs: start/status/wait/check/tail/stop/list (see `nexus-lite job -h`)")
 
     # wiki
@@ -303,6 +328,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     if eff_argv and eff_argv[0] == "job":
         # detached jobs have their own argument parser (the command after `--` is passed through untouched)
         return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "ledger":
+        # step ledger: same verbs as `job ledger` (step|begin|mark|commit)
+        return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv) or 0)
     if eff_argv and eff_argv[0] == "agent":
         # agent run has its own parser: the command after `--` is passed through untouched
         return int(importlib.import_module(".agent_run", __package__).cli_main(eff_argv[1:]) or 0)
@@ -482,6 +510,65 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(json.dumps(cas.add(args.dir, args.paths), indent=2))
             elif args.art_subcommand == "commit":
                 print(cas.commit(args.dir))
+            elif args.art_subcommand == "root":
+                root = str(cas._ws(None) / "cas")
+                print(json.dumps({"root": root}) if args.json else root)
+            elif args.art_subcommand == "refs":
+                refs = cas.ref_list(args.namespace)
+                if args.json:
+                    print(json.dumps(refs, indent=2, sort_keys=True))
+                else:
+                    for k, v in refs.items():
+                        print(f"{k} {v}")
+            elif args.art_subcommand == "show":
+                try:
+                    doc = cas.read_manifest(args.sha)
+                except (KeyError, ValueError) as e:
+                    print(f"artifacts show: cannot read manifest {args.sha}: {e!s}", file=sys.stderr)
+                    return 1
+                print(json.dumps(doc, sort_keys=True) if args.json else json.dumps(doc, indent=2, sort_keys=True))
+            elif args.art_subcommand == "export":
+                if not args.json:
+                    print("artifacts export: --json is required", file=sys.stderr)
+                    return 2
+                sens = os.environ.get("NEXUS_SENSITIVITY", "")
+                if sens == "phi" and not args.allow_phi:
+                    print("artifacts export: refused under NEXUS_SENSITIVITY=phi (pass --allow-phi to export)", file=sys.stderr)
+                    return 1
+                refs = cas.ref_list(args.namespace)
+                manifests: dict = {}
+                todo = list(refs.values())
+                while todo:
+                    sha = todo.pop()
+                    if sha in manifests:
+                        continue
+                    try:
+                        doc = cas.read_manifest(sha)
+                    except (KeyError, ValueError) as e:
+                        print(f"artifacts export: cannot read manifest {sha}: {e}", file=sys.stderr)
+                        return 1
+                    manifests[sha] = doc
+                    prov = doc.get("provenance")
+                    parent = prov.get("parent") if isinstance(prov, dict) else None
+                    if args.follow_parents and isinstance(parent, str) and parent:
+                        todo.append(parent)
+                bundle = {"schema": 1, "project_id": mem_stm.resolve_project_id(cas._ws(None), persist=False),
+                          "sensitivity": sens, "refs": refs, "manifests": manifests}
+                print(json.dumps(bundle, indent=2, sort_keys=True))
+            elif args.art_subcommand in ("push", "pull", "verify"):
+                from . import cas_remote
+                if args.art_subcommand == "push" and os.environ.get("NEXUS_SENSITIVITY", "") == "phi" and not args.allow_phi:
+                    print("artifacts push: refused under NEXUS_SENSITIVITY=phi (pass --allow-phi to push)", file=sys.stderr)
+                    return 1
+                try:
+                    if args.art_subcommand == "verify":
+                        n, bad = cas_remote.verify(args.remote)
+                        print(json.dumps({"checked": n, "bad": bad}))
+                        return 1 if bad else 0
+                    print(json.dumps(getattr(cas_remote, args.art_subcommand)(args.remote, args.ref)))
+                except Exception as e:  # rsync/ssh failure, corrupt blob
+                    print(f"artifacts {args.art_subcommand}: {e}", file=sys.stderr)
+                    return 1
             elif args.art_subcommand == "status":
                 print(json.dumps(cas.status(args.dir), indent=2))
             else:

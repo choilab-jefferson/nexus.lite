@@ -56,38 +56,11 @@ def test_lite_itself_is_deprecation_clean():
     assert res.returncode == 0, res.stderr
 
 
-def test_old_stm_module_path_warns():
-    res = _run("import nexus_lite.stm", "-W", "error::DeprecationWarning")
-    assert res.returncode != 0 and "DeprecationWarning" in res.stderr
-    res = _run(
-        """
-        import warnings
-        warnings.simplefilter('ignore')
-        import nexus_lite.stm as old
-        import nexus_lite.memory.stm as new
-        assert old is new
-        """
-    )
-    assert res.returncode == 0, res.stderr
-
-
 MOVED = {
     "mtm": ["bus_send", "bus_read"],
     "ltm": ["wiki_write", "wiki_read", "wiki_search", "wiki_list", "_wiki_path"],
     "stm": ["stm_write", "stm_read", "stm_list", "stm_rebuild_index", "stm_search", "stm_pack"],
 }
-
-
-@pytest.mark.parametrize("tier,name", [(t, n) for t, ns in MOVED.items() for n in ns])
-def test_core_old_names_warn_and_are_identical(tier, name):
-    import importlib
-
-    from nexus_lite import core
-
-    new = getattr(importlib.import_module(f"nexus_lite.memory.{tier}"), name)
-    with pytest.warns(DeprecationWarning, match=name):
-        old = getattr(core, name)
-    assert old is new
 
 
 @pytest.mark.parametrize("tier,name", [(t, n) for t, ns in MOVED.items() for n in ns if n[0] != "_"])
@@ -101,12 +74,17 @@ def test_top_level_names_unchanged_and_silent(tier, name):
         assert getattr(nl, name) is getattr(importlib.import_module(f"nexus_lite.memory.{tier}"), name)
 
 
-def test_old_core_names_still_work(tmp_path, monkeypatch):
+def test_old_core_names_are_gone(tmp_path, monkeypatch):
     monkeypatch.setenv("NEXUS_LITE_DIR", str(tmp_path))
     from nexus_lite import core
 
-    with pytest.warns(DeprecationWarning):
-        assert core.bus_send("x", "hello")["target"] == "x"
-        core.wiki_write("a/b", "# hi")
-        core.stm_write(kind="task", summary="s")
+    for name in ("bus_send", "wiki_write", "stm_write"):
+        with pytest.raises(AttributeError):
+            getattr(core, name)
     assert core.get_workspace() == tmp_path.resolve()
+
+
+def test_public_names_bus_dir_and_connect_at():
+    import nexus_lite as nl
+    from nexus_lite import _db
+    assert nl.get_bus_dir is _db.get_bus_dir and nl.connect_at is _db.connect_at and nl.get_workspace is _db.get_workspace

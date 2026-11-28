@@ -19,7 +19,7 @@ from . import control  # noqa: F401
 from .agents import *  # noqa: F401,F403
 from .control import *  # noqa: F401,F403
 from .control import (  # noqa: F401  (private names that callers and tests reach through the package)
-    _PKT, _PUSH_MAX, _SOCK_DIR_CAPABLE, _find_dtach_pid, _is_master_argv, _on_drive_fuse, _packet, _pid_alive,
+    _PKT, _PUSH_MAX, _SOCK_DIR_CAPABLE, _is_master_argv, _on_drive_fuse, _packet, _pid_alive,
     _probe_connect, _read_pid_sidecar, _winch_packet,
 )
 from .protocol import *  # noqa: F401,F403

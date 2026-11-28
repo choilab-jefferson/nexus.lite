@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from nexus_lite import pty, ptyd
+from nexus_lite import pty
 from nexus_lite.pty import cli, client, control, protocol, server
 
 from .test_ptyd import PROG, Client, _alive_not_zombie, _master_pid, _ps_rows, _wait, env, launch  # noqa: F401
@@ -320,15 +320,15 @@ def test_attach_alone_does_not_redraw_with_other_methods(env, tmp_path):
 
 # --- legacy forms and compatibility -------------------------------------------------------------------------------
 
-def test_legacy_ptyd_module_and_argv_forms(env, tmp_path):
+def test_short_form_create_without_serve_word(env, tmp_path):
     sp = str(tmp_path / "l1.sock")
-    p = subprocess.run([sys.executable, "-m", "nexus_lite.ptyd", "-r", "winch", sp, "--", sys.executable, "-c", PROG],
+    p = subprocess.run([sys.executable, "-m", "nexus_lite.pty", "-r", "winch", sp, "--", sys.executable, "-c", PROG],
                        capture_output=True, text=True, timeout=20)
     assert p.returncode == 0, p.stderr
     env.append(sp)
     assert Client(sp).ready()
     argv = pty.pid_argv(_master_pid(sp))
-    assert sp in argv and "nexus_lite.ptyd" in argv
+    assert sp in argv and "nexus_lite.pty" in argv
     assert pty.find_dtach_master_pid(sp) == _master_pid(sp)
     p = subprocess.run([sys.executable, "-m", "nexus_lite.pty", "-r", "winch", str(tmp_path / "l2.sock"), "--", "sh",
                         "-c", "exit 0"], capture_output=True, text=True, timeout=20)  # no `serve` word: legacy create
@@ -339,18 +339,11 @@ def test_master_argv_detection_covers_every_launcher_form():
     sock = "/tmp/x.sock"
     assert pty._is_master_argv(["python", "-m", "nexus_lite.pty", "serve", "-r", "winch", sock, "--", "sh"], sock)
     assert pty._is_master_argv(["python", "-m", "nexus_lite.pty", "serve", "-N", sock, "--", "sh"], sock)
-    assert pty._is_master_argv(["python", "-m", "nexus_lite.ptyd", "-r", "winch", sock, "--", "sh"], sock)
-    assert pty._is_master_argv(["python", "-m", "nexus_lite.pty", "--serve", sock, "--", "sh"], sock)
+    assert not pty._is_master_argv(["python", "-m", "nexus_lite.ptyd", "-r", "winch", sock, "--", "sh"], sock)
     assert pty._is_master_argv(["dtach", "-n", sock, "-z", "sh"], sock)
     assert not pty._is_master_argv(["python", "-m", "nexus_lite.pty", "attach", sock], sock)
     assert not pty._is_master_argv(["python", "-m", "nexus_lite.pty", "serve", "-r", "winch", "/tmp/o.sock", "--", "cat",
                                     sock], sock)
-
-
-def test_ptyd_shim_reexports_the_package():
-    assert ptyd.create is server.create and ptyd.attach is client.attach and ptyd.main is cli.main
-    assert ptyd.PKT is protocol.PKT and ptyd.packet is protocol.packet and ptyd.parse_detach_char is cli.parse_detach_char
-    assert ptyd.MODULE == "nexus_lite.ptyd"
 
 
 def test_package_keeps_every_former_public_name():
@@ -365,7 +358,7 @@ def test_package_keeps_every_former_public_name():
 
 
 def test_runtime_is_dependency_free():
-    code = ("import sys, nexus_lite, nexus_lite.pty, nexus_lite.pty.screen, nexus_lite.pty.cli, nexus_lite.ptyd;"
+    code = ("import sys, nexus_lite, nexus_lite.pty, nexus_lite.pty.screen, nexus_lite.pty.cli;"
             "bad=[m for m in ('pyte','wcwidth') if m in sys.modules]; assert not bad, bad")
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)})

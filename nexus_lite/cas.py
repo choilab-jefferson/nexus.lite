@@ -30,6 +30,16 @@ from typing import Callable, Dict, Iterable, Optional, Tuple, Union
 from . import _db
 from .artifacts import mkdir_private, write_private
 
+__all__ = [
+    # read side (stable for external readers)
+    "get", "read_manifest", "ref_get", "ref_list", "provenance_version", "has", "get_path", "blob_path",
+    "CorruptBlobError", "MANIFEST_NAME", "MANIFEST_SCHEMA", "LOGICAL_SCHEMA", "PROVENANCE_VERSION",
+    # write side
+    "put", "ref_set", "put_manifest", "write_manifest", "manifest", "put_logical_manifest",
+    "write_logical_manifest", "logical_manifest", "logical_entry", "check_artifact_id", "build_provenance",
+    "dir_ref", "last_manifest", "add", "commit", "diff", "status", "DERIVED_EXTENSIONS",
+]
+
 PathLike = Union[str, "os.PathLike[str]"]
 _CHUNK = 1 << 20
 _REF_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -139,6 +149,7 @@ def put(src: Union[bytes, PathLike], ws: Optional[PathLike] = None, *,
 
 MANIFEST_NAME = "ARTIFACT_MANIFEST.json"
 MANIFEST_SCHEMA = 1
+PROVENANCE_VERSION = 1  # provenance blocks without a "version" key are legacy v0
 Entries = Dict[str, Dict[str, object]]
 
 
@@ -175,6 +186,7 @@ def build_provenance(*, task_id: Optional[str] = None, inputs: Optional[list] = 
                     (("agent", "NEXUS_AGENT"), ("provider", "NEXUS_PROVIDER"), ("model", "NEXUS_MODEL"))
                     if env.get(v)}
     return {
+        "version": PROVENANCE_VERSION,
         "task_id": task_id or env.get("NEXUS_TASK_ID") or None,
         "commit": commit if commit is not None else _git_commit(),
         "producer": producer,
@@ -187,6 +199,16 @@ def build_provenance(*, task_id: Optional[str] = None, inputs: Optional[list] = 
 def read_manifest(sha: str, ws: Optional[PathLike] = None) -> Dict[str, object]:
     """Load a stored manifest doc by sha ({schema, files, provenance?})."""
     return json.loads(get(sha, ws))
+
+
+def provenance_version(doc: Dict[str, object]) -> Optional[int]:
+    """Provenance format version of a manifest doc: its ``version``, 0 for a legacy block without
+    one, ``None`` when the manifest has no provenance at all."""
+    prov = doc.get("provenance")
+    if not isinstance(prov, dict):
+        return None
+    v = prov.get("version", 0)
+    return v if isinstance(v, int) else 0
 
 
 # ---- refs: named mutable pointers to immutable manifest shas ----

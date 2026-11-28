@@ -19,7 +19,7 @@ between :meth:`Screen.feed` calls. No input raises.
 The screen keeps its own bounded scrollback (:attr:`Screen.scrolled`, with the monotonic counter
 :attr:`Screen.pushed`) of the text of rows scrolled off the top of the main screen.
 
-EXTENSION POINT. nexus.code builds a real terminal on top of this class; lite itself implements no display features.
+EXTENSION POINT. A host can build a real terminal on top of this class; lite itself implements no display features.
 Every control function is a separate public method that the parser dispatches to by name, with pyte-compatible names
 and signatures (``draw``, ``index``, ``erase_in_display``, ``cursor_position``, ``select_graphic_rendition`` ...):
 subclass, override what you need, call ``super()``. Cells are opaque to every movement operation: a cell is whatever

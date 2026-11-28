@@ -15,18 +15,17 @@ def test_task_dir_pure_and_ensure(tmp_path):
     assert A.ensure_task_dir("t1", tmp_path).is_dir()
 
 
-def test_env_canonical_wins_old_accepted():
+def test_env_task_dir_only():
     assert A.task_dir_from_env({}) is None
-    assert A.task_dir_from_env({A.TASK_DIR_ENV_DEPRECATED: "/old"}) == A.Path("/old")
-    both = {A.TASK_DIR_ENV: "/new", A.TASK_DIR_ENV_DEPRECATED: "/old"}
-    assert A.task_dir_from_env(both) == A.Path("/new")
+    assert A.task_dir_from_env({"NEXUS_ARTIFACT_DIR": "/old"}) is None  # alias removed in 0.5.0
+    assert A.task_dir_from_env({A.TASK_DIR_ENV: "/new"}) == A.Path("/new")
     # plural is the root, never a task dir
     assert A.task_dir_from_env({"NEXUS_ARTIFACTS_DIR": "/root"}) is None
 
 
 def test_export_env_both(tmp_path):
     env = A.export_env({}, tmp_path)
-    assert env[A.TASK_DIR_ENV] == env[A.TASK_DIR_ENV_DEPRECATED] == str(tmp_path)
+    assert env[A.TASK_DIR_ENV] == str(tmp_path) and "NEXUS_ARTIFACT_DIR" not in env
 
 
 def test_write_result_and_meta(tmp_path):
@@ -42,9 +41,9 @@ def test_delegate_layout(tmp_path, monkeypatch):
     for k in ("NEXUS_DELEGATED_ROLE", "NEXUS_DELEGATION_DEPTH", "NEXUS_SENSITIVITY", "NEXUS_ARTIFACTS_DIR"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("NEXUS_LITE_DIR", str(tmp_path))
-    r = core.delegate("sh -c 'echo $NEXUS_TASK_DIR $NEXUS_ARTIFACT_DIR'", "p", task_id="tx")
+    r = core.delegate("sh -c 'echo $NEXUS_TASK_DIR ${NEXUS_ARTIFACT_DIR:-unset}'", "p", task_id="tx")
     d = tmp_path / "artifacts" / "tx"
     for n in (A.PROMPT, A.OUTPUT, A.RESULT, A.META, A.RC):
         assert (d / n).exists(), n
-    assert (d / A.OUTPUT).read_text().split() == [str(d), str(d)]
+    assert (d / A.OUTPUT).read_text().split() == [str(d), "unset"]
     assert r["rc"] == 0

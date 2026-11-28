@@ -87,7 +87,6 @@ libraries:
   folder or Drive, delivery lags by that interval (and the file system's own listing delay); say so when you wait on
   such an agent.
 - The old `outbox/` / `inbox/` file-mailbox relay is retired. A dead relay's leftover files are not read by the bus.
-- Redis-backed nexus workers reach this bus through the nexus.code bridge, not through lite.
 
 ## 6. Decisions and approvals
 

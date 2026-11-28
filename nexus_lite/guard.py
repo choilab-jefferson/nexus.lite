@@ -14,7 +14,6 @@ from typing import Optional
 DELEGATION_DEPTH_ENV = "NEXUS_DELEGATION_DEPTH"
 MAX_DELEGATION_DEPTH_ENV = "NEXUS_MAX_DELEGATION_DEPTH"
 DELEGATED_ROLE_ENV = "NEXUS_DELEGATED_ROLE"
-ALLOW_NESTED_MININEXUS_ENV = "NEXUS_ALLOW_NESTED_MININEXUS"
 DEFAULT_MAX_DELEGATION_DEPTH = 2
 
 
@@ -39,16 +38,13 @@ def current_delegation_depth() -> Optional[int]:
     return val if val >= 0 else None
 
 
-def leaf_guard_error(target: str = "", *, nested_orchestrator: bool = False) -> Optional[str]:
+def leaf_guard_error(target: str = "") -> Optional[str]:
     """Refusal text when the CURRENT process may not dispatch ``target``, else None.
 
     Rules, in order:
-    1. ``NEXUS_DELEGATED_ROLE=worker`` may dispatch nothing except 'mini-nexus'; rule 4 still bounds that.
-    2. ``NEXUS_DELEGATED_ROLE=thinker`` (a mini-nexus) may not dispatch a nested
-       orchestrator (target 'mini-nexus' or ``nested_orchestrator=True``) unless
-       ``NEXUS_ALLOW_NESTED_MININEXUS=1``.
-    3. An unparseable depth stamp is refused (fail closed).
-    4. No dispatch once depth >= ``NEXUS_MAX_DELEGATION_DEPTH`` (default 2).
+    1. ``NEXUS_DELEGATED_ROLE=worker`` may dispatch nothing except 'mini-nexus'; rule 3 still bounds that.
+    2. An unparseable depth stamp is refused (fail closed).
+    3. No dispatch once depth >= ``NEXUS_MAX_DELEGATION_DEPTH`` (default 2).
     """
     role = os.environ.get(DELEGATED_ROLE_ENV)
     if role == "worker" and target != "mini-nexus":
@@ -56,14 +52,6 @@ def leaf_guard_error(target: str = "", *, nested_orchestrator: bool = False) -> 
             "Error: recursive delegation forbidden: this session is a leaf-executor "
             f"worker ({DELEGATED_ROLE_ENV}=worker) and may not dispatch "
             f"'{target}'."
-        )
-    if (role == "thinker" and (nested_orchestrator or target == "mini-nexus")
-            and os.environ.get(ALLOW_NESTED_MININEXUS_ENV) != "1"):
-        return (
-            "Error: nested orchestration forbidden: this session is a mini-nexus "
-            f"({DELEGATED_ROLE_ENV}=thinker) and may not dispatch another "
-            f"orchestrator '{target}'. Opt in with "
-            f"{ALLOW_NESTED_MININEXUS_ENV}=1."
         )
     depth, limit = current_delegation_depth(), max_delegation_depth()
     if depth is None:

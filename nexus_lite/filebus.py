@@ -270,7 +270,7 @@ class Bus:
             "timestamp": time.time() if timestamp is None else timestamp,
             "body": body, "body_ref": None, "data": data,
             "meta": {"reply_to": None, "corr": None, "task_id": None, "sender_iid": None,
-                     "sender_verified": None, "redis_id": None, "origin": "lite", **(meta or {})},
+                     "redis_id": None, "origin": "lite", **(meta or {})},
         }
         raw = body.encode("utf-8")
         if len(raw) > MAX_BODY:

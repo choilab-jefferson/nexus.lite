@@ -75,7 +75,10 @@ _LAZY_SYMBOLS: dict[str, str] = {
     "run_swarm": "core",
     # _db / memory tiers
     "get_workspace": "_db",
+    "get_bus_dir": "_db",
+    "connect_at": "_db",
     "init": "_db",
+    "workspace": "_db",
     "bus_read": "memory.mtm",
     "bus_send": "memory.mtm",
     "wiki_list": "memory.ltm",
@@ -124,13 +127,6 @@ def __getattr__(name: str) -> Any:
             stacklevel=2,
         )
         return getattr(importlib.import_module(f".{mod_name}", __name__), name)
-    if name == "stm":  # deprecated module alias, see nexus_lite/stm.py
-        warnings.warn(
-            "nexus_lite.stm is deprecated; import nexus_lite.memory.stm instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return importlib.import_module(".memory.stm", __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -147,6 +143,9 @@ __all__ = [
     "pack_self_contained_script",
     "init",
     "get_workspace",
+    "get_bus_dir",
+    "connect_at",
+    "workspace",
     "bus_send",
     "bus_read",
     "delegate",

@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from nexus_lite import core
 from nexus_lite import provider_errors as pe
 
 
@@ -52,7 +51,3 @@ def test_is_failure_legacy_semantics():
     assert not pe.is_quota_or_auth_failure(0, "fine")
     assert not pe.is_quota_or_auth_failure(3, "fine")
 
-
-def test_core_aliases():
-    assert core._is_quota_or_auth_failure is pe.is_quota_or_auth_failure
-    assert "invalid api key" in core._QUOTA_OR_AUTH_MARKERS

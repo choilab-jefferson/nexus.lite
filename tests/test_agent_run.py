@@ -93,6 +93,91 @@ def test_one_message_reply_to_sender_stderr_not_published(tmp_path, capfd):
     assert unacked() == []
 
 
+ADDR = "alice/proj/claude.1"  # a structured address sender: valid sender, not a valid target
+
+
+def _counting(tmp_path, counter):
+    return py(tmp_path, f"open({str(counter)!r}, 'a').write('x'); sys.stdout.write(sys.stdin.read())\n")
+
+
+def test_address_sender_reply_dropped_logged_acked_loop_alive_no_rerun(tmp_path):
+    import io
+    counter = tmp_path / "count"
+    cmd = _counting(tmp_path, counter)
+    mtm.bus_send("worker", "from-address", sender=ADDR)
+    mtm.bus_send("worker", "from-alice", sender="alice")
+    log = io.StringIO()
+    assert run_once(cmd, log=log) == 2                      # the loop went on to the next message
+    assert counter.read_text() == "xx"                      # the command ran once per message
+    assert unacked() == []                                  # the address message is acked
+    assert "reply not delivered: target invalid" in log.getvalue()
+    assert [m["content"] for m in replies()] == ["from-alice"]
+    assert run_once(cmd) == 0 and counter.read_text() == "xx"   # a restart does not re-run it
+
+
+def test_address_sender_does_not_end_an_agent_loop(tmp_path):
+    counter = tmp_path / "count"
+    mtm.bus_send("worker", "x", sender=ADDR)
+    lp = ar.AgentLoop("worker", _counting(tmp_path, counter), poll_s=0.02, exit_when_idle=True)
+    lp.start()
+    assert lp.wait(until="stopped", timeout=10)
+    assert lp.error is None and counter.read_text() == "x" and unacked() == []
+
+
+def test_failure_notice_to_an_address_sender_is_dropped_and_acked(tmp_path):
+    import io
+    mtm.bus_send("worker", "x", sender=ADDR)
+    log = io.StringIO()
+    assert run_once(py(tmp_path, "sys.exit(3)\n"), log=log) == 1
+    assert unacked() == [] and "reply not delivered" in log.getvalue()
+
+
+def test_meta_reply_to_is_used_when_the_sender_is_not_a_target(tmp_path):
+    mtm.bus_send("worker", "ping", sender=ADDR, meta={"reply_to": "carol"})
+    assert run_once(py(tmp_path, ECHO)) == 1
+    assert [m["content"] for m in replies("carol")] == ["got:ping"]
+    assert unacked() == []
+
+
+@pytest.mark.parametrize("via", ["reply_to", "sender"])
+@pytest.mark.parametrize("all_", ["ALL", "all"])
+def test_a_broadcast_reply_target_is_refused_and_acked(tmp_path, via, all_):
+    import io
+    if via == "reply_to":
+        mtm.bus_send("worker", "x", sender=ADDR, meta={"reply_to": all_})
+    else:
+        mtm.bus_send("worker", "x", sender=all_)
+    bystander = mtm.bus_read(target="ALL", limit=100)
+    log = io.StringIO()
+    assert run_once(py(tmp_path, ECHO), log=log) == 1
+    assert "reply not delivered: broadcast target refused" in log.getvalue()
+    assert mtm.bus_read(target="ALL", limit=100) == bystander          # nothing was broadcast
+    assert unacked() == []
+
+
+def test_a_closed_log_stream_cannot_break_the_reply_step():
+    import io
+    log = io.StringIO()
+    log.close()
+    assert ar._reply("worker", {"sender": ADDR, "seq": 1, "id": "m0", "target": "worker"}, "t", log) is None
+
+
+def test_a_bus_error_in_the_reply_step_still_acks(tmp_path, monkeypatch):
+    import io
+    mtm.bus_send("worker", "x", sender="alice")
+    real = mtm.bus_send
+
+    def boom(target, *a, **kw):
+        if kw.get("sender") == "worker":
+            raise OSError("disk full")
+        return real(target, *a, **kw)
+
+    monkeypatch.setattr(mtm, "bus_send", boom)
+    log = io.StringIO()
+    assert run_once(py(tmp_path, ECHO), log=log) == 1
+    assert unacked() == [] and "reply not delivered" in log.getvalue()
+
+
 def test_utf8_body_on_stdin(tmp_path):
     mtm.bus_send("worker", "안녕 ✓", sender="alice")
     run_once(py(tmp_path, ECHO))
@@ -131,14 +216,14 @@ def test_broadcast_and_self_messages_are_skipped(tmp_path):
     assert unacked() == []
 
 
-def test_env_allowlist(tmp_path, monkeypatch, ws):
+def test_env_is_inherited(tmp_path, monkeypatch, ws):
     monkeypatch.setenv("SECRET_TOKEN", "s3cret")
     monkeypatch.setenv("PASSED_VAR", "ok")
     mtm.bus_send("worker", "x", sender="alice")
     cmd = py(tmp_path, "sys.stdin.read(); e = os.environ\n"
              "print(e.get('NEXUS_AGENT'), e.get('NEXUS_LITE_DIR'), e.get('SECRET_TOKEN'), e.get('PASSED_VAR'))\n")
-    run_once(cmd, pass_env=["PASSED_VAR"])
-    assert replies()[0]["content"].split() == ["worker", str(ws.resolve()), "None", "ok"]
+    run_once(cmd)
+    assert replies()[0]["content"].split() == ["worker", str(ws.resolve()), "s3cret", "ok"]
 
 
 def test_explicit_env_replaces_the_process_env(tmp_path, monkeypatch, ws):
@@ -229,7 +314,7 @@ def test_timeout_kills_process_group(tmp_path, monkeypatch):
     monkeypatch.setenv("PIDFILE", str(pidfile))
     mtm.bus_send("worker", "x", sender="alice")
     t0 = time.monotonic()
-    assert run_once(py(tmp_path, GRANDCHILD), timeout=1.0, pass_env=["PIDFILE"]) == 1
+    assert run_once(py(tmp_path, GRANDCHILD), timeout=1.0) == 1
     assert time.monotonic() - t0 < 10
     child, grand = map(int, pidfile.read_text().split())
     assert wait_gone(child, grand)
@@ -249,7 +334,7 @@ def test_stop_cancels_running_command_without_ack(tmp_path, monkeypatch):
         stop.set()
 
     threading.Thread(target=fire, daemon=True).start()
-    assert ar.agent_run("worker", py(tmp_path, GRANDCHILD), stop=stop, poll_s=0.01, pass_env=["PIDFILE"]) == 0
+    assert ar.agent_run("worker", py(tmp_path, GRANDCHILD), stop=stop, poll_s=0.01) == 0
     child, grand = map(int, pidfile.read_text().split())
     assert wait_gone(child, grand)
     assert replies() == []  # cancelled: nothing published, no notify
@@ -266,7 +351,7 @@ def test_leftover_background_process_cleaned_after_success(tmp_path, monkeypatch
         " stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "open(os.environ['PIDFILE'], 'w').write(str(g.pid))\nprint('done')\n"
     )
-    assert run_once(py(tmp_path, body), pass_env=["PIDFILE"]) == 1
+    assert run_once(py(tmp_path, body)) == 1
     assert wait_gone(int(pidfile.read_text()))
     assert [m["content"] for m in replies()] == ["done\n"]
 
@@ -284,7 +369,7 @@ def test_cli_signal_stops_runner_and_cleans_up(tmp_path, ws, sig):
         "PIDFILE": str(pidfile), "TMPDIR": str(tmpdir),
     }
     p = subprocess.Popen(
-        [PY, "-m", "nexus_lite", "agent", "run", "worker", "--env", "PIDFILE", "--poll", "0.05", "--",
+        [PY, "-m", "nexus_lite", "agent", "run", "worker", "--poll", "0.05", "--",
          *py(tmp_path, GRANDCHILD)],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )

@@ -1,4 +1,4 @@
-"""nexus_lite.ptyd: the stdlib PTY session server (no dtach binary) and its dtach-compatible wire protocol."""
+"""nexus_lite.pty server: the stdlib PTY session server (no dtach binary) and its dtach-compatible wire protocol."""
 
 import os
 import shlex
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from nexus_lite import _db, pty, ptyd
+from nexus_lite import _db, pty
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "forkpty"), reason="POSIX pty required")
 
@@ -420,9 +420,7 @@ def test_startup_without_dtach_on_path(env, tmp_path, monkeypatch):
 def test_old_style_masters_still_recognised():
     sock = "/tmp/x.sock"
     assert pty._is_master_argv(["dtach", "-n", sock, "-z", "sh"], sock)
-    assert pty._is_master_argv(["/usr/bin/python3", "-m", "nexus_lite.pty", "--serve", sock, "--", "sh"], sock)
-    assert pty._is_master_argv(["python3", "-m", "nexus_lite.ptyd", "-r", "winch", sock, "--", "sh"], sock)
-    assert not pty._is_master_argv(["python3", "-m", "nexus_lite.ptyd", "-r", "winch", "/tmp/o.sock", "--",
+    assert not pty._is_master_argv(["python3", "-m", "nexus_lite.pty", "serve", "-r", "winch", "/tmp/o.sock", "--",
                                     "cat", sock], sock)  # the socket only in the program's arguments
     assert not pty._is_master_argv(["python", "--sock", sock], sock)
 
@@ -483,7 +481,5 @@ def test_dtach_binary_client_against_python_master(env, tmp_path):
 
 
 def test_module_constants_match_wire_format():
-    assert ptyd.PKT.size == 10 and ptyd.PKT.format == PKT.format
-    assert (ptyd.MSG_PUSH, ptyd.MSG_ATTACH, ptyd.MSG_DETACH, ptyd.MSG_WINCH, ptyd.MSG_REDRAW) == (0, 1, 2, 3, 4)
+    assert pty.PKT.size == 10 and pty.PKT.format == PKT.format
     assert (pty.MSG_PUSH, pty.MSG_ATTACH, pty.MSG_DETACH, pty.MSG_WINCH, pty.MSG_REDRAW) == (0, 1, 2, 3, 4)
-    assert ptyd.packet(0, b"ab") == pty.packet(0, b"ab")

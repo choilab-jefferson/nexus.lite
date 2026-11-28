@@ -24,7 +24,7 @@ from typing import Iterable, List, Optional, Union
 from .. import filebus, pty
 from ..artifacts import mkdir_private, replace_private
 from .._db import connect, get_bus_dir, get_workspace, init
-from ..protocol import format_pointer_line, validate_bus_field
+from ..protocol import format_pointer_line, validate_bus_field, validate_sender
 
 
 # A registered session counts as live while its heartbeat is newer than this (seconds).
@@ -197,7 +197,7 @@ def bus_send(
     `data` is the structured payload of typed kinds (e.g. `job`); `summary` overrides the first-line summary.
     """
     target = _norm_target(target)
-    validate_bus_field("sender", sender)
+    validate_sender(sender)
     validate_bus_field("kind", kind)
     if not isinstance(message, str):
         raise TypeError(f"message must be str, got {type(message).__name__}")

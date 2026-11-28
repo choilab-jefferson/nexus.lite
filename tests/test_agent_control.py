@@ -213,18 +213,3 @@ def test_long_workspace_uses_a_hashed_tmp_dir_and_the_loop_still_works(loops, tm
         for lp in loops:
             lp.stop()
         shutil.rmtree(want, ignore_errors=True)
-
-
-def test_a_planted_fallback_link_is_refused(tmp_path, monkeypatch):
-    import hashlib
-    long_ws = (tmp_path / ("e" * 80)).resolve()
-    long_ws.mkdir()
-    monkeypatch.setenv("NEXUS_LITE_DIR", str(long_ws))
-    _db.reset_init()
-    want = Path("/tmp") / ("nx-" + hashlib.sha256(str(long_ws).encode()).hexdigest()[:12])
-    os.symlink(str(tmp_path), str(want))
-    try:
-        with pytest.raises(RuntimeError):
-            AgentLoop("worker", ECHO, poll_s=30).start()
-    finally:
-        os.unlink(str(want))

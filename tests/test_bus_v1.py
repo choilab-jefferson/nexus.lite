@@ -85,12 +85,14 @@ def test_all_skips_unregistered_keeps_live_sockets(sent):
 
 @pytest.mark.parametrize("bad", ["a\x00b", "a\nb", "a\x1b[0m", "../x", "a/b", ""])
 def test_control_char_ids_rejected(bad, ws):
-    for call in (
+    calls = [
         lambda: mtm.bus_send(bad, "m"),
-        lambda: mtm.bus_send("t", "m", sender=bad),
         lambda: mtm.bus_register(bad),
         lambda: mtm.bus_ack(bad, 1),
-    ):
+    ]
+    if "/" not in bad:  # a sender may be an address (`uid/project/iid`); see test_sender_address.py
+        calls.append(lambda: mtm.bus_send("t", "m", sender=bad))
+    for call in calls:
         with pytest.raises(ValueError):
             call()
     assert not list((ws / "inbox").glob("*")) if (ws / "inbox").exists() else True

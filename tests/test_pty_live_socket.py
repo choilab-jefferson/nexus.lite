@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "forkpty"), reason="POSIX pty re
 
 
 def test_create_succeeds_while_a_launcher_holds_the_dtach_era_lock(env, tmp_path):
-    """nexus.code launchers hold ``<sock>.lock`` around the spawn (host_launch ``flock 9``, create_session)."""
+    """Launchers hold ``<sock>.lock`` around the spawn (``flock``)."""
     sp = str(tmp_path / "held.sock")
     with open(f"{sp}.lock", "a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)

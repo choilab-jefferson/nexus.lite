@@ -52,8 +52,7 @@ def sync_dotdir_to_drive(
 
     Guarantees bidirectional persistence via symlink:
     - Creates drive_dir if missing.
-    - If local_dir is already a symlink: if pointing to drive_dir, flushes OS buffers
-      and returns drive_dir; otherwise unlinks only the symlink and re-points to drive_dir.
+    - If local_dir is already a symlink: if pointing to drive_dir, returns drive_dir; otherwise unlinks only the symlink and re-points to drive_dir.
       Because ~/.gemini is a symlink directly into drive_dir, any file created or modified
       inside ~/.gemini after sync_dotdir_to_drive runs is written straight to Google Drive.
     - If local_dir is an existing real directory: recursively walks local_dir and copies
@@ -74,11 +73,6 @@ def sync_dotdir_to_drive(
             else:
                 target = target.resolve()
             if target == drive_path:
-                if hasattr(os, "sync"):
-                    try:
-                        os.sync()
-                    except Exception:
-                        pass
                 return drive_path
         except Exception:
             pass
@@ -99,13 +93,12 @@ def sync_dotdir_to_drive(
                     continue
                 if overwrite_local_changes or not dst_file.exists():
                     shutil.copy2(src_file, dst_file)
+                    # Flush only what was written; os.sync() flushed every filesystem on
+                    # the host and stalled >60 s on a busy CI node.
+                    with open(dst_file, "rb") as fh:
+                        os.fsync(fh.fileno())
         shutil.rmtree(local_path)
         os.symlink(drive_path, local_path)
-        if hasattr(os, "sync"):
-            try:
-                os.sync()
-            except Exception:
-                pass
         return drive_path
 
     # 3. If local_dir does not exist (or is a stale non-dir file)

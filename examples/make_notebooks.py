@@ -161,8 +161,8 @@ def loom_multi_agent_nb():
 def kernel_primitives_nb():
     cells = [
         md("# nexus-lite kernel primitives on Colab\n\n"
-           "Runnable tour of the core `nexus-lite` v0.3.x pure-Python stdlib kernel primitives: "
-           "(1) 3-tier memory (`stm`/`mtm`/`ltm`), (2) Bus v3 monotonic `seq` + multi-consumer cursors (`consumer=`), "
+           "Runnable tour of the core `nexus-lite` v0.5 pure-Python stdlib kernel primitives: "
+           "(1) 3-tier memory (`stm`/`mtm`/`ltm`), (2) file bus (a message is a file; `seq` is a local index counter) + multi-consumer cursors (`consumer=`), "
            "(3) dependency-free PTY controller (`nexus_lite.pty`), (4) code-tallied `ballot` voting + `cas` blobs + "
            "`#nexus.ledger/2` step ledgers, (5) `NEXUS_SENSITIVITY=phi` gate with `stm/1` redaction, and "
            "(6) zero-preinstall remote compute (`run_local_sandbox` / `run_on_colab`). No GPU, no API keys."),
@@ -187,7 +187,7 @@ def kernel_primitives_nb():
              "# LTM: markdown wiki + FTS5 search\n"
              "ltm.wiki_write('notes/radiomics', '# Radiomics\\nIBSI first-order features need discretisation.')\n"
              "print('ltm search :', [h['slug'] for h in ltm.wiki_search('discretisation')])"),
-        md("## 3. Bus v3: monotonic `seq`, multi-consumer cursors, offline redelivery, prune"),
+        md("## 3. File bus: local `seq` index, multi-consumer cursors, offline redelivery, prune"),
         code("m1 = mtm.bus_send('bob', 'first', sender='al')\n"
              "m2 = mtm.bus_send('bob', 'second', sender='al')\n"
              "print('monotonic seq:', m1['seq'], '<', m2['seq'])\n\n"

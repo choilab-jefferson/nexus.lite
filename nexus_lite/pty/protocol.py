@@ -22,6 +22,7 @@ import fcntl
 import os
 import socket
 import struct
+import threading
 import time
 from typing import Optional
 
@@ -76,14 +77,23 @@ def file_ident(path: str) -> Optional[tuple]:
 
 
 LOCK_SUFFIX = ".lite.lock"
+_HELD = threading.local()  # per thread: sock -> hold count
 
 
 @contextlib.contextmanager
 def sock_lock(sock: str, timeout: float = 10.0):
     """Acquire flock on ``{sock}.lite.lock`` (serialises creation, input injection and attach-or-create).
 
-    Not ``{sock}.lock``: launchers written for dtach (which takes no lock) hold that file themselves while they spawn
+    Re-entrant per thread. Not ``{sock}.lock``: launchers written for dtach (which takes no lock) hold that file themselves while they spawn
     the master, so the server waiting on it would block until the launcher gave up."""
+    held = _HELD.__dict__.setdefault("n", {})
+    if held.get(sock):  # this thread already holds it: a nested call joins the outer hold
+        held[sock] += 1
+        try:
+            yield
+        finally:
+            held[sock] -= 1
+        return
     lock_file = f"{sock}{LOCK_SUFFIX}"
     fh = open(lock_file, "a")
     deadline = time.monotonic() + timeout
@@ -96,9 +106,11 @@ def sock_lock(sock: str, timeout: float = 10.0):
                 fh.close()
                 raise TimeoutError(f"lock timeout for {sock}")
             time.sleep(0.05)
+    held[sock] = 1
     try:
         yield
     finally:
+        held.pop(sock, None)
         try:
             fcntl.flock(fh, fcntl.LOCK_UN)
         except OSError:

@@ -653,7 +653,7 @@ class LoomStateLoop:
 
     def render_context(self, goal: str, verifier_output: str = "") -> str:
         """Frozen system, frozen pack, append-only ledger, then current goal."""
-        head = f"[Frozen Role / System Spec]\n{self.system}\n\n[Frozen IKB Context Pack]\n{self.pack}\n\n"
+        head = f"[Frozen Role / System Spec]\n{self.system}\n\n[Frozen Context Pack]\n{self.pack}\n\n"
         tail = f"\n[Current Step Goal & Verifier Output]\n{goal}\n{verifier_output}\n"
         ledger = list(self.ledger)
         budget = self.max_context_chars - len(head) - len(tail)

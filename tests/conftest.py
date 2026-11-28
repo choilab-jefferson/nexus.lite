@@ -17,7 +17,6 @@ _GUARD_ENV = (
     "NEXUS_DELEGATED_ROLE",
     "NEXUS_DELEGATION_DEPTH",
     "NEXUS_MAX_DELEGATION_DEPTH",
-    "NEXUS_ALLOW_NESTED_MININEXUS",
     "NEXUS_SENSITIVITY",
     "NEXUS_ARTIFACTS_DIR",
     "NEXUS_BUS_DIR",
@@ -38,3 +37,27 @@ def _hermetic_nexus_env(monkeypatch, tmp_path_factory):
     for name in _GUARD_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NEXUS_LITE_ROOTS_INDEX", str(tmp_path_factory.mktemp("rootsidx") / "roots"))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_store(tmp_path_factory, monkeypatch):
+    """Default isolation for EVERY test: workspace, sockets and STM point at tmp_path, so no test can write tasks
+    into the live nexus-lite store of the project the suite runs in. monkeypatch restores whatever nl.init() sets."""
+    root = tmp_path_factory.mktemp("lite")  # not tmp_path: tests list/assert on their own tmp_path contents
+    ws = root / "ws"
+    socks = root / "s"
+    ws.mkdir()
+    socks.mkdir()
+    monkeypatch.setenv("NEXUS_LITE_HOME", str(ws))
+    monkeypatch.setenv("NEXUS_LITE_DIR", str(ws))  # _db.get_workspace prefers it over HOME
+    monkeypatch.delenv("NEXUS_STM_DIR", raising=False)
+    monkeypatch.setenv("NEXUS_LITE_SOCK_DIR", str(socks))
+
+
+@pytest.fixture(autouse=True)
+def _close_db_connections():
+    """_db.connect() caches one connection per (thread, db path); close them so none outlives its tmp workspace."""
+    yield
+    from nexus_lite import _db
+
+    _db._close_all()

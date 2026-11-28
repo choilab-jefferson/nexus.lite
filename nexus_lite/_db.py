@@ -9,6 +9,7 @@ only; imports no nexus_lite module at import time except the stdlib-only `artifa
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import os
 import sqlite3
@@ -19,8 +20,29 @@ from typing import Iterator, Optional, Union
 from .artifacts import mkdir_private
 
 
+_WORKSPACE: contextvars.ContextVar[Optional[Path]] = contextvars.ContextVar("nexus_lite_workspace", default=None)
+
+
+@contextlib.contextmanager
+def workspace(path: Union[str, Path]) -> Iterator[Path]:
+    """Scope every lite call in this thread/task to `path` (no env mutation, no lock).
+
+    Consulted first by get_workspace()/get_bus_dir(); the bus dir is `<path>/bus` and
+    NEXUS_BUS_DIR is ignored. Nests; the previous value is restored on exit.
+    """
+    ws = Path(path).resolve()
+    token = _WORKSPACE.set(ws)
+    try:
+        yield ws
+    finally:
+        _WORKSPACE.reset(token)
+
+
 def get_workspace() -> Path:
-    """Return canonical workspace root Path (.nexus/ or NEXUS_LITE_DIR or NEXUS_LITE_HOME)."""
+    """Return canonical workspace root Path (workspace() scope, else NEXUS_LITE_DIR or NEXUS_LITE_HOME, else .nexus/)."""
+    scoped = _WORKSPACE.get()
+    if scoped is not None:
+        return scoped
     env = os.environ.get("NEXUS_LITE_DIR") or os.environ.get("NEXUS_LITE_HOME")
     if env:
         return Path(env).resolve()
@@ -35,6 +57,8 @@ def get_db_path() -> Path:
 def get_bus_dir() -> Path:
     """The file bus directory (source of truth for messages, cursors, sessions): $NEXUS_BUS_DIR, else
     <workspace>/bus. lite.db is only its local index (docs/specs/file-bus.md)."""
+    if _WORKSPACE.get() is not None:
+        return _WORKSPACE.get() / "bus"
     env = os.environ.get("NEXUS_BUS_DIR")
     return Path(env).resolve() if env else get_workspace() / "bus"
 
@@ -72,7 +96,7 @@ def get_db() -> sqlite3.Connection:
     """Open SQLite connection configured with WAL journal mode and Row factory.
 
     The caller owns the connection and MUST close it (``with con:`` only commits). Prefer
-    :func:`connect`, which commits/rolls back and closes.
+    :func:`connect`, which commits/rolls back and reuses the one process-wide connection per path.
     """
     db_p = get_db_path()
     db_p.parent.mkdir(parents=True, exist_ok=True)
@@ -83,15 +107,113 @@ def get_db() -> sqlite3.Connection:
     return con
 
 
-@contextlib.contextmanager
-def connect() -> Iterator[sqlite3.Connection]:
-    """Yield a connection; commit on success, roll back on error, always close."""
-    con = get_db()
+_CONS: dict = {}  # resolved db path -> [con, (st_dev, st_ino), pid, RLock, depth]: ONE connection per path per process
+_CONS_LOCK = threading.Lock()  # guards _CONS only; never held while waiting for a per-path lock
+_ORPHANS: list = []  # connections inherited across fork: never closed in the child (the parent owns the fds)
+
+
+def _file_id(path: str):
     try:
-        with con:
-            yield con
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _drop(ent) -> None:
+    if ent[2] != os.getpid():
+        _ORPHANS.append(ent[0])
+        return
+    try:
+        ent[0].close()
+    except Exception:
+        pass
+
+
+def _close_all() -> None:
+    """Forget every cached connection (tests / explicit teardown); the next use reopens.
+
+    A connection another thread is using right now is only forgotten, never closed under it (closing it
+    mid-statement crashes the interpreter); it is closed once its holder drops the last reference."""
+    with _CONS_LOCK:
+        ents = list(_CONS.values())
+        _CONS.clear()
+    for ent in ents:
+        if ent[3].acquire(blocking=False):
+            try:
+                if ent[4] == 0:
+                    _drop(ent)
+            finally:
+                ent[3].release()
+
+
+def _open_default(path: str) -> sqlite3.Connection:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA synchronous=NORMAL;")
+    return con
+
+
+def _acquire(key: str, opener) -> list:
+    """The singleton entry for ``key`` with its lock held. A connection whose db file was replaced or deleted
+    (inode changed), or that was inherited across fork, is replaced once its current user is done with it."""
+    while True:
+        with _CONS_LOCK:
+            ent = _CONS.get(key)
+            if ent is None:
+                con = opener(key)  # creates the db file / parent dir
+                ent = _CONS[key] = [con, _file_id(key), os.getpid(), threading.RLock(), 0]
+        ent[3].acquire()
+        with _CONS_LOCK:
+            current = _CONS.get(key) is ent
+            stale = current and (ent[2] != os.getpid() or ent[1] != _file_id(key))
+            if stale:
+                _CONS.pop(key)
+        if stale:
+            _drop(ent)
+        if current and not stale:
+            return ent
+        ent[3].release()
+
+
+@contextlib.contextmanager
+def connect_at(path, opener=None) -> Iterator[sqlite3.Connection]:
+    """Yield THE process-wide connection for ``path``; commit on success, roll back on error.
+
+    One connection per resolved db path for the whole process (``check_same_thread=False``), serialized by a
+    per-path lock held for the duration of each use, so threads never interleave transactions and the fd count
+    does not grow with the thread count. Reopened when the db file's inode changes or the file is gone, and
+    after fork. A nested call on the same thread joins the outer transaction (only the outermost commits).
+    ``opener(path)`` builds the connection (default: WAL + Row factory); it must open with
+    ``check_same_thread=False``.
+    """
+    key = str(path)
+    ent = _acquire(key, opener or _open_default)
+    try:
+        ent[4] += 1
+        try:
+            if ent[4] > 1:
+                yield ent[0]
+            else:
+                with ent[0]:
+                    yield ent[0]
+        except sqlite3.ProgrammingError:  # closed / unusable connection: do not cache it
+            with _CONS_LOCK:
+                if _CONS.get(key) is ent:
+                    _CONS.pop(key)
+            _drop(ent)
+            raise
+        finally:
+            ent[4] -= 1
     finally:
-        con.close()
+        ent[3].release()
+
+
+def connect() -> "contextlib.AbstractContextManager[sqlite3.Connection]":
+    """:func:`connect_at` for this workspace's lite.db (resolved per call: another workspace, another connection)."""
+    return connect_at(get_db_path())
 
 
 # --- schema versioning (PRAGMA user_version) -------------------------------------------

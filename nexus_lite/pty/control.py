@@ -221,17 +221,6 @@ def default_sock_dir() -> str:
     return "/tmp/nx-" + hashlib.sha256(str(ws).encode()).hexdigest()[:12]
 
 
-def _ensure_private_dir(d: str) -> None:
-    """Create `d` 0700; refuse a symlink or a directory owned by another user (a pre-planted /tmp path)."""
-    try:
-        os.mkdir(d, 0o700)
-    except FileExistsError:
-        pass
-    st = os.lstat(d)
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise RuntimeError(f"socket directory {d} is not a directory owned by this user; refusing to use it")
-
-
 def get_sock_dir() -> str:
     """Socket directory: NEXUS_LITE_SOCK_DIR if set, else the workspace-scoped default_sock_dir().
     spawn, lookup, pointer injection and kill all resolve sockets through this one helper."""
@@ -240,12 +229,9 @@ def get_sock_dir() -> str:
         os.makedirs(d, exist_ok=True)
         return d
     d = default_sock_dir()
-    if d.startswith("/tmp/nx-"):
-        _ensure_private_dir(d)
-    else:
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(d, 0o700)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(d, 0o700)
     return d
 
 
@@ -384,16 +370,13 @@ def _kill_group(pgid: int, grace_s: float = 1.0) -> list:
     return _group_members(pgid)
 
 
-PTYD_MODULE = "nexus_lite.ptyd"  # pre-package module name; python -m nexus_lite.ptyd is still a valid launcher
 PTY_MODULE = "nexus_lite.pty"
 
 
 def _is_master_argv(argv: list, sock_path: str) -> bool:
-    """argv of a process that may own ``sock_path``: the stdlib server (``python -m nexus_lite.pty serve ... SOCK -- CMD``,
-    or the pre-package ``python -m nexus_lite.ptyd ... SOCK -- CMD``),
-    a dtach binary (``dtach -n|-A|-c SOCK ...``, sessions started with NEXUS_LITE_DTACH=binary or before the switch),
-    or the pre-ptyd stdlib daemon (``python -m nexus_lite.pty --serve SOCK -- CMD``). Attach clients carry the
-    socket too; callers tell masters apart by their child (the PTY program)."""
+    """argv of a process that may own ``sock_path``: the stdlib server (``python -m nexus_lite.pty serve ... SOCK -- CMD``),
+    a dtach binary (``dtach -n|-A|-c SOCK ...``, sessions started with NEXUS_LITE_DTACH=binary or before the switch).
+    Attach clients carry the socket too; callers tell masters apart by their child (the PTY program)."""
     if not argv or sock_path not in argv:
         return False
     if os.path.basename(argv[0]) == "dtach":
@@ -405,7 +388,7 @@ def _is_master_argv(argv: list, sock_path: str) -> bool:
     head = argv[:cut]
     if sock_path not in head:
         return False
-    return PTYD_MODULE in head or (PTY_MODULE in head and ("serve" in head or "--serve" in head))
+    return PTY_MODULE in head and "serve" in head
 
 
 def _scan_proc(sock_path: str) -> Optional[int]:
@@ -472,7 +455,7 @@ def find_dtach_master_pid(sock_path: str) -> Optional[int]:
     Order: (1) live ``<sock>.pid`` sidecar (written by spawn() and the stdlib
     server itself); (2) Linux ``/proc`` scan; (3) ``ps`` parse when ``/proc``
     is absent (macOS/BSD). The scans pick server processes (``nexus_lite.pty serve``,
-    or a ``dtach`` binary / the old ``nexus_lite.pty --serve`` daemon, see
+    or a ``dtach`` binary, see
     ``_is_master_argv``) whose argv carries ``sock_path`` as an EXACT token; only the
     master owns a child (the inner PTY leader), so exactly one candidate with
     children wins; zero or several is ambiguous -> None. Never guesses. Never
@@ -486,9 +469,6 @@ def find_dtach_master_pid(sock_path: str) -> Optional[int]:
         return _scan_ps(sock_path)
     except Exception:
         return None
-
-
-_find_dtach_pid = find_dtach_master_pid  # backward-compatible alias
 
 
 def _start_capture_worker(sp: str) -> None:

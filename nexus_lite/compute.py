@@ -39,11 +39,11 @@ from typing import Any, Optional
 RESULT_MARKER = "__NEXUS_LITE_COMPUTE_JSON__:"
 
 # Non-kernel content, shipped only with include_extras: the whole `demos/` package
-# plus the deprecated top-level shim modules that forward into it. The remote runner
+# . The remote runner
 # (and nexus_lite.colab, which only lazy-imports demos.viz) never needs them.
 # `tracking.py` (optional MLflow adapter) is likewise host-side only.
 _OPTIONAL_EXTRA_DIRS = {"demos"}
-_OPTIONAL_EXTRA_FILES = {"viz.py", "loom_multi_agent.py", "loom_multi_task.py", "loom_radiomics_tasks.py", "tracking.py"}
+_OPTIONAL_EXTRA_FILES = {"tracking.py"}
 
 
 def pack_lite_bundle(include_extras: bool = True) -> tuple[bytes, str]:
@@ -584,8 +584,10 @@ _PUBLIC_TARGETS = ("colab", "local")
 
 
 def _coerce_backend(obj: Any) -> Any:
-    """A backend is an object with `run(**kwargs) -> dict`, or a plain callable standing for it."""
-    return obj if callable(getattr(obj, "run", None)) or callable(obj) else None
+    """A backend is an object with `run(**kwargs) -> dict`, a plain callable standing for it, or a job backend
+    (submit/status/fetch/cancel, see `nexus_lite.compute_jobs`)."""
+    job = all(callable(getattr(obj, v, None)) for v in ("submit", "status", "fetch", "cancel"))
+    return obj if job or callable(getattr(obj, "run", None)) or callable(obj) else None
 
 
 @functools.lru_cache(maxsize=1)
@@ -690,6 +692,8 @@ def compute_run(
         )
     backend = backend_targets().get(tgt)
     if backend is not None:
-        run = getattr(backend, "run", backend)
+        run = getattr(backend, "run", None) or (backend if callable(backend) else None)
+        if run is None:
+            raise ValueError(f"Compute target {target!r} is a job backend; use nexus_lite.compute_jobs.submit")
         return run(python=python, cmd=cmd, lite_argv=lite_argv, files=files, collect_files=collect_files, **kwargs)
     raise ValueError(f"Unknown compute target {target!r}; expected one of {', '.join(repr(t) for t in available_targets())}")

@@ -1,7 +1,7 @@
 """nexus-lite job as the one detached-job engine: opt-in memory cap with OOM attribution,
 the roots index, `job log`, run-dir layout parity with xrun (`skipped`), `wait --xrun-exit-codes`, RUN_DIR.
 
-The memory tests mirror xrun's #570 / #1093 cases; the roots tests mirror its #578 / #690 index cases."""
+The memory tests and the roots-index tests mirror the matching xrun cases."""
 import concurrent.futures
 import json
 import os
@@ -44,7 +44,7 @@ def _cli(tmp_path, *args, **env):
                           cwd=tmp_path, timeout=120)
 
 
-# ---------------------------------------------------------------- memory cap (xrun #570, #1093)
+# ---------------------------------------------------------------- memory cap
 @pytest.mark.skipif(not LINUX, reason="needs Linux /proc")
 def test_watchdog_kills_a_runaway_job_alone_and_attributes_it(tmp_path, jroot, monkeypatch):
     monkeypatch.setenv("NEXUS_LITE_MEM_ENFORCER", "watchdog")
@@ -128,7 +128,7 @@ def test_scope_enforcer_hard_caps_and_attributes(tmp_path, jroot, monkeypatch):
 
 
 def test_scope_report_does_not_depend_on_the_direct_childs_rc(tmp_path, jroot, monkeypatch):
-    """xrun #1093: a multi-process job survives when the kernel kills only a child; the oom_kill increase must still
+    """a multi-process job survives when the kernel kills only a child; the oom_kill increase must still
     be reported, whatever rc the job ends with."""
     _need_scope()
     monkeypatch.setenv("NEXUS_LITE_MEM_ENFORCER", "scope")
@@ -170,7 +170,7 @@ def test_oom_verdict_reaches_the_notify_message(tmp_path, jroot, monkeypatch):
         _db.reset_init()
 
 
-# ---------------------------------------------------------------- roots index (xrun #578 / #690)
+# ---------------------------------------------------------------- roots index
 def test_start_records_the_root_once_across_jobs_and_restarts(tmp_path, jroot, idx):
     for n in ("a", "b"):
         _start(tmp_path, jroot, n, "pass")
@@ -287,7 +287,7 @@ def test_log_prints_the_log_path(tmp_path, jroot):
     assert r.returncode == 0 and r.stdout.strip() == str((jroot / "lg" / "log").resolve())
 
 
-def test_skipped_is_written_and_both_names_are_read(tmp_path, jroot):
+def test_skipped_is_written_and_read(tmp_path, jroot):
     out = tmp_path / "out.txt"
     out.write_text("done")
     r = _start(tmp_path, jroot, "s1", "pass", sentinel=str(out), min_size=1)
@@ -296,11 +296,7 @@ def test_skipped_is_written_and_both_names_are_read(tmp_path, jroot):
     assert (d / "skipped").read_text() == str(out.resolve()) and not (d / "skip").exists()
     st = jobs.status("s1", root=jroot)
     assert st.state == jobs.SKIP and st.detail == f"sentinel={out.resolve()}"
-    (d / "skipped").rename(d / "skip")  # a run written before the rename
-    (d / "skip").write_text(f"sentinel {out} valid")
-    old = jobs.status("s1", root=jroot)
-    assert old.state == jobs.SKIP and old.detail == f"sentinel {out} valid"
-    # re-running moves both names into prev/, so a new run never inherits a stale skip
+    # re-running moves the file into prev/, so a new run never inherits a stale skip
     out.write_text("")
     _start(tmp_path, jroot, "s1", f"open({str(out)!r}, 'w').write('done')", sentinel=str(out), min_size=1)
     assert jobs.wait("s1", root=jroot, timeout=30).state == jobs.OK
@@ -363,7 +359,7 @@ def test_run_dir_is_exported_unless_the_caller_has_one(tmp_path, jroot, monkeypa
     assert "RD=/explicit" in (jroot / "envwins" / "log").read_text()
 
 
-# ---------------------------------------------------------------- start / wait / check parity (xrun #578)
+# ---------------------------------------------------------------- start / wait / check parity
 def test_live_name_attaches_only_the_identical_cmd_from_the_identical_cwd(tmp_path, jroot):
     argv = [PY, "-c", "import time; time.sleep(30)"]
     other_cwd = tmp_path / "elsewhere"
@@ -405,7 +401,7 @@ def test_check_reports_state_rc_runtime_and_error_lines(tmp_path, jroot):
     assert c["oom"] is False and c["mem_max_kb"] is None
 
 
-# ---------------------------------------------------------------- supervisor isolation (#48)
+# ---------------------------------------------------------------- supervisor isolation
 BROKEN = "raise ImportError('shadowed stdlib module was imported')\n"
 SHOW_PP = "import os; print('PP=' + repr(os.environ.get('PYTHONPATH')))"
 

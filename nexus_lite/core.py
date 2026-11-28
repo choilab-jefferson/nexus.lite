@@ -25,7 +25,6 @@ import sys
 import threading
 import time
 import uuid
-import warnings
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -38,7 +37,6 @@ from .memory import mtm as _mtm
 from .memory import stm as stm_mod
 from .protocol import format_pointer_line, parse_handoffs, validate_bus_field
 from .phi import phi_gate_error
-from .provider_errors import _QUOTA_OR_AUTH_MARKERS as _PE_MARKERS
 from .provider_errors import is_quota_or_auth_failure
 from .roles import ROLE_FOR_AGENT, ROLE_PROMPTS
 
@@ -61,10 +59,6 @@ def _argv0(cmd: Union[str, list[str], None], default: str = "") -> str:
 
 def _phi_on() -> bool:
     return os.environ.get("NEXUS_SENSITIVITY") == "phi"
-
-
-_QUOTA_OR_AUTH_MARKERS = _PE_MARKERS
-_is_quota_or_auth_failure = is_quota_or_auth_failure
 
 
 def _kill_group_and_collect(proc: "subprocess.Popen", grace: float = 5.0) -> tuple[str, str]:
@@ -379,7 +373,7 @@ def delegate(    agent_cmd: str,
             if (
                 fallback_cmd
                 and fallback_cmd != agent_cmd
-                and _is_quota_or_auth_failure(rc, output)
+                and is_quota_or_auth_failure(rc, output)
             ):
                 artifacts_mod.write_private(
                     art_dir / "primary_failed.log",
@@ -387,7 +381,7 @@ def delegate(    agent_cmd: str,
                 )
                 timed_out_flag[0] = False
                 fb_rc, fb_out, fb_err = _exec_oneshot(fallback_cmd)
-                if not _is_quota_or_auth_failure(fb_rc, fb_out) or fb_rc == 0:
+                if not is_quota_or_auth_failure(fb_rc, fb_out) or fb_rc == 0:
                     rc, output = fb_rc, fb_out
                     resolved_agent_cmd = f"{agent_cmd} -> {fallback_cmd}"
                     ag_name = _argv0(fallback_cmd, ag_name)[:32] or ag_name
@@ -730,13 +724,12 @@ def run_swarm(
     specs: list[dict],
     caller: str = "orchestrator",
     timeout: float = 120.0,
-    live_viz: bool = False,
     verbose: bool = False,
 ) -> list[dict]:
     """
     Dispatch multiple subtasks in parallel (bg=True) and wait for completion.
     Polls the SQLite tasks table until all tasks finish (or timeout).
-    Prints live worker completion lines if verbose=True (live_viz is deprecated and ignored).
+    Prints live worker completion lines if verbose=True.
     Returns list of completed task dicts with output, in `specs` order.
 
     Optional per-spec keys, all absent = one concurrent wave, as before:
@@ -753,14 +746,6 @@ def run_swarm(
     An unknown dependency id or a cycle raises ValueError before anything is dispatched.
     """
     init()
-    if live_viz:
-        warnings.warn(
-            "run_swarm(live_viz=...) is deprecated and ignored: the core renders no dashboards; "
-            "use nexus_lite.demos.viz.dashboard()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
     waves = _plan_subwaves(specs)
 
     if any(str(s.get("cmd") or s.get("agent_cmd") or "").strip().startswith("opencode") for s in specs):
@@ -916,28 +901,6 @@ def chat(name: str, message: str, provider: str = "", timeout: float = 60.0) -> 
 
 
 
-def _is_opencode_v2(bin_path: str) -> bool:
-    """Return True if `bin_path --version` reports OpenCode major version >= 2 (e.g. `opencode v2.2.0`)."""
-    try:
-        proc = subprocess.run(
-            [bin_path, "--version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-            check=False,
-        )
-        out = ((proc.stdout or "") + " " + (proc.stderr or "")).strip()
-        import re as _re
-
-        m = _re.search(r"\bv?(\d+)\.\d+", out)
-        if m:
-            return int(m.group(1)) >= 2
-    except Exception:
-        pass
-    return False
-
-
 def ensure_opencode(install: bool = True) -> Optional[str]:
     """
     Locate or install the `opencode` v2 CLI coding agent (which includes built-in
@@ -963,7 +926,7 @@ def ensure_opencode(install: bool = True) -> Optional[str]:
     found = pty.find_opencode_bin()
     if not install:
         return found
-    if found and _is_opencode_v2(found):
+    if found:
         return found
 
     if os.environ.get("NEXUS_LITE_ALLOW_INSTALL") != "1":
@@ -1006,44 +969,3 @@ def _run_task_main(argv: list[str]) -> int:
     spec = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     delegate(bg=False, **spec)
     return 0
-
-
-# --- Deprecated re-exports (one release) ---
-# The memory tiers moved to nexus_lite.memory.*; demos/orchestration moved to nexus_lite.demos.*
-# and the Colab helpers to nexus_lite.colab.env. The core never imports
-# those modules at import time: this lazy hook is the only edge, and it warns.
-_MOVED = {
-    "bus_send": "mtm", "bus_read": "mtm",
-    "wiki_write": "ltm", "wiki_read": "ltm", "wiki_search": "ltm", "wiki_list": "ltm", "_wiki_path": "ltm",
-    "stm_write": "stm", "stm_read": "stm", "stm_list": "stm",
-    "stm_rebuild_index": "stm", "stm_search": "stm", "stm_pack": "stm",
-}
-_MOVED_OUT = {
-    **{n: "demos.orchestration" for n in (
-        "run_multi_tier_swarm", "run_agent_interaction", "run_cooperative_problem_solver",
-        "_run_live_cooperative_problem_solver", "_delegate_with_opencode_fallback",
-        "_extract_python_code", "_infer_module_stem", "_phi_env", "_PHI_LOCAL_MODEL", "_run_pytest")},
-    **{n: "colab.env" for n in (
-        "colab_sync_to_drive", "colab_sync_from_drive", "_colab_sync", "COLAB_LOCAL_DIR",
-        "COLAB_DRIVE_DIR", "_DRIVE_SYNC_DIRS", "sync_dotdir_to_drive", "ColabInitResult",
-        "detect_env", "ensure_colab", "ensure_env")},
-}
-
-
-def __getattr__(name: str) -> Any:
-    import importlib
-    import warnings
-
-    tier = _MOVED.get(name)
-    if tier is not None:
-        target = f"nexus_lite.memory.{tier}"
-    elif name in _MOVED_OUT:
-        target = f"nexus_lite.{_MOVED_OUT[name]}"
-    else:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(
-        f"nexus_lite.core.{name} is deprecated; use {target}.{name}",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return getattr(importlib.import_module(target), name)

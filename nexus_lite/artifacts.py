@@ -12,10 +12,9 @@ One per-task directory holds every artifact of a delegated task:
 Root: ``<workspace>/artifacts``. The root is an argument; a downstream
 multi-project host passes its own root to ``task_dir``/``ensure_task_dir``.
 
-Env exported to workers (one release of overlap):
-    NEXUS_TASK_DIR      canonical per-task directory
-    NEXUS_ARTIFACT_DIR  deprecated alias, same value
-Readers use ``task_dir_from_env``: canonical wins, alias accepted.
+Env exported to workers:
+    NEXUS_TASK_DIR      per-task directory
+Readers use ``task_dir_from_env``.
 """
 from __future__ import annotations
 
@@ -32,7 +31,6 @@ RC = "rc"
 SPEC = "spec.json"
 
 TASK_DIR_ENV = "NEXUS_TASK_DIR"
-TASK_DIR_ENV_DEPRECATED = "NEXUS_ARTIFACT_DIR"
 
 PathLike = Union[str, "os.PathLike[str]"]
 
@@ -93,16 +91,15 @@ def ensure_task_dir(task_id: str, root: PathLike) -> Path:
 
 
 def task_dir_from_env(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
-    """Per-task dir from env: canonical name wins, deprecated alias accepted."""
+    """Per-task dir from ``NEXUS_TASK_DIR``."""
     e = os.environ if env is None else env
-    v = e.get(TASK_DIR_ENV) or e.get(TASK_DIR_ENV_DEPRECATED)
+    v = e.get(TASK_DIR_ENV)
     return Path(v) if v else None
 
 
 def export_env(env: dict, art_dir: PathLike) -> dict:
-    """Set canonical and deprecated per-task dir vars on ``env`` (in place)."""
+    """Set the per-task dir var on ``env`` (in place)."""
     env[TASK_DIR_ENV] = str(art_dir)
-    env[TASK_DIR_ENV_DEPRECATED] = str(art_dir)
     return env
 
 

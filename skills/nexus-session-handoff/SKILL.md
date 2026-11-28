@@ -22,7 +22,7 @@ Any agent on a `nexus-lite` team bus (`planner`, `builder`, `runner`, etc.) can 
 2. **Write `handoff/HANDOFF_<agent>_<YYYYMMDD>T<HHMM>Z.md`** with:
    1. Role and standing rules for this agent.
    2. Workspace paths and repository locations.
-   3. Bus identity, next outbound message ID, and `nexus-bus-adaptive-watch` command.
+   3. Bus identity, next outbound message ID, and the command of your bus watch loop.
    4. Current verified state (repos, runs, open MRs/issues).
    5. Ordered next steps with exact commands.
    6. Parked items awaiting human lead decisions.

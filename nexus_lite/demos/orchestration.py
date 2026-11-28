@@ -23,11 +23,11 @@ from .._db import get_workspace, init
 
 from ..core import (
     ensure_opencode,
-    _is_quota_or_auth_failure,
     _kill_group_and_collect,
     delegate,
     run_swarm,
 )
+from ..provider_errors import is_quota_or_auth_failure as _is_quota_or_auth_failure
 from ..memory import ltm as _ltm
 from ..memory import mtm as _mtm
 from ..memory import stm as stm_mod

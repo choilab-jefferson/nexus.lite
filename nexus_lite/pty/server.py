@@ -6,7 +6,7 @@ Unix socket. Any number of clients may connect at the same time; each one can ty
 output while attached, resize the terminal and ask for a redraw. The program keeps running when every client is gone.
 
 Clients speak the dtach 0.9 packet format (see :mod:`nexus_lite.pty.protocol`), so existing dtach clients
-(nexus-lite's own, nexus.code's dtach_ctl, ``dtach -a``) work against this server unchanged.
+(nexus-lite's own, other dtach-compatible controllers, ``dtach -a``) work against this server unchanged.
 
 Semantics:
 - PUSH writes the bytes to the program's terminal input.

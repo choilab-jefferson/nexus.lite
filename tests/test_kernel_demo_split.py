@@ -57,31 +57,20 @@ def test_version_single_source():
     assert metadata.version("nexus-lite") == nexus_lite.__version__
 
 
-def test_deprecated_names_still_resolve_with_warning():
+def test_removed_core_reexports_and_shims_are_gone():
+    import importlib
+
     from nexus_lite import core
 
-    with pytest.warns(DeprecationWarning, match="nexus_lite.demos.orchestration"):
-        fn = core.run_multi_tier_swarm
-    from nexus_lite.demos import orchestration
-
-    assert fn is orchestration.run_multi_tier_swarm
-    with pytest.warns(DeprecationWarning, match="colab.env"):
-        assert core.detect_env is __import__("nexus_lite.colab.env", fromlist=["x"]).detect_env
+    for name in ("run_multi_tier_swarm", "detect_env", "bus_send", "wiki_write", "stm_write"):
+        with pytest.raises(AttributeError):
+            getattr(core, name)
+    for mod in ("viz", "loom_multi_agent", "loom_multi_task", "loom_radiomics_tasks", "ptyd"):
+        with pytest.raises(ImportError):
+            importlib.import_module(f"nexus_lite.{mod}")
     with pytest.warns(DeprecationWarning):
         assert nexus_lite.run_phantom_shape_swarm is __import__(
             "nexus_lite.demos.scenarios", fromlist=["x"]).run_phantom_shape_swarm
-    with pytest.raises(AttributeError):
-        core.definitely_not_a_name
-
-
-def test_old_module_paths_are_deprecated_shims():
-    res = _py("import warnings; warnings.simplefilter('error', DeprecationWarning)\n"
-              "try:\n    import nexus_lite.viz\nexcept DeprecationWarning:\n    print('warned')\n")
-    assert res.stdout.strip() == "warned", res.stderr
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        import nexus_lite.viz as old
-    assert old is sys.modules["nexus_lite.demos.viz"]
 
 
 def test_cli_surfaces_split():

@@ -5,8 +5,7 @@ later agent or script reads its state from the run directory without having watc
 for a terminal state and read one line, never the raw log.
 
 Run directory ``<root>/<name>/``: ``meta.json`` (command, cwd, sentinel, assertion), ``pid``, ``pgid``, ``pidstart``,
-``boot_id``, ``started``, ``ended``, ``rc``, ``assert``, ``log``, ``skipped`` (sentinel valid, not launched; the older
-name ``skip`` is still read) and ``memkill`` (the opt-in memory cap was exceeded; see ``jobs_mem``). Root: ``root=`` argument, then
+``boot_id``, ``started``, ``ended``, ``rc``, ``assert``, ``log``, ``skipped`` (sentinel valid, not launched) and ``memkill`` (the opt-in memory cap was exceeded; see ``jobs_mem``). Root: ``root=`` argument, then
 ``$NEXUS_LITE_JOBS_ROOT``, then ``<workspace>/jobs`` (``NEXUS_LITE_DIR``), so a team's jobs stay in its workspace.
 Every ``start`` records its root once in a small index (``jobs_roots``), so ``list --all`` and ``status NAME`` find
 runs started from other roots.
@@ -287,7 +286,7 @@ def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional
 
 
 START_WAIT_S = 10.0  # how long start() waits for the job command to be exec'd
-RUN_FILES = ("pid", "pgid", "pidstart", "boot_id", "started", "ended", "rc", "assert", "skipped", "skip", "memkill",
+RUN_FILES = ("pid", "pgid", "pidstart", "boot_id", "started", "ended", "rc", "assert", "skipped", "memkill",
              "log", "meta.json", "notified", "launched")
 
 
@@ -499,11 +498,9 @@ def _status_once(name: str, root) -> Status:
     if not d.is_dir():
         st.detail = "no such job"
         return st
-    for fname in ("skipped", "skip"):  # `skipped` is the name xrun and this engine write; `skip` is read for old runs
-        if (d / fname).is_file():
-            txt = _read(d / fname) or ""
-            st.state, st.source, st.detail = SKIP, "sentinel", f"sentinel={txt}" if fname == "skipped" else txt
-            return st
+    if (d / "skipped").is_file():
+        st.state, st.source, st.detail = SKIP, "sentinel", f"sentinel={_read(d / 'skipped') or ''}"
+        return st
     rc = _read(d / "rc")
     if rc is not None and rc.lstrip("-").isdigit():
         st.rc, st.source = int(rc), "rc"

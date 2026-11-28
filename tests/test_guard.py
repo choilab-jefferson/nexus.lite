@@ -4,7 +4,7 @@ from nexus_lite import guard
 from nexus_lite.guard import leaf_guard_error, current_delegation_depth, max_delegation_depth
 
 ENVS = (guard.DELEGATION_DEPTH_ENV, guard.MAX_DELEGATION_DEPTH_ENV,
-        guard.DELEGATED_ROLE_ENV, guard.ALLOW_NESTED_MININEXUS_ENV)
+        guard.DELEGATED_ROLE_ENV)
 
 
 @pytest.fixture(autouse=True)
@@ -50,13 +50,12 @@ def test_worker_role(monkeypatch):
     assert leaf_guard_error("mini-nexus")  # depth still bounds
 
 
-def test_thinker_nested(monkeypatch):
+def test_thinker_nested_is_bounded_by_depth_only(monkeypatch):
     monkeypatch.setenv(guard.DELEGATED_ROLE_ENV, "thinker")
     assert leaf_guard_error("mini-worker") is None
-    assert "nested orchestration" in leaf_guard_error("mini-nexus")
-    assert "nested orchestration" in leaf_guard_error("x", nested_orchestrator=True)
-    monkeypatch.setenv(guard.ALLOW_NESTED_MININEXUS_ENV, "1")
     assert leaf_guard_error("mini-nexus") is None
+    monkeypatch.setenv(guard.DELEGATION_DEPTH_ENV, "2")
+    assert leaf_guard_error("mini-nexus")  # the depth cap still refuses
 
 
 def test_rule_order(monkeypatch):

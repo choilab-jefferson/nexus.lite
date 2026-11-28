@@ -50,8 +50,8 @@ def test_ambiguous_is_none(monkeypatch):
     assert P.find_dtach_master_pid(SOCK) is None
 
 
-def test_alias_kept():
-    assert P._find_dtach_pid is P.find_dtach_master_pid
+def test_old_alias_removed():
+    assert not hasattr(P, "_find_dtach_pid")
 
 
 @pytest.mark.parametrize("prov,text,state", [

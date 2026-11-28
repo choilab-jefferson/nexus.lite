@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import IO, Callable, Iterator, List, Optional, Sequence, Union
 
 from ._db import get_workspace
+from . import filebus
 from .artifacts import mkdir_private
 from .memory import mtm
 from .protocol import validate_bus_field
@@ -38,7 +39,6 @@ from .protocol import validate_bus_field
 CONSUMER = "agent"  # bus cursor used by `agent run`; independent of pty/watch/turn cursors
 ON_FAILURE = ("notify-sender", "silent")
 EXIT_BUSY = 75  # EX_TEMPFAIL: another runner holds this agent name
-ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
 GRACE_S = 2.0
 _TICK_S = 0.1
 
@@ -77,13 +77,13 @@ def agent_lock(name: str) -> Iterator[None]:
         os.close(fd)
 
 
-def agent_env(name: str, pass_env: Sequence[str] = (), base: Optional[dict] = None) -> dict:
-    """Child env. Default: allowlisted vars + `pass_env` names from this process's env. With `base` (a consumer that
+def agent_env(name: str, base: Optional[dict] = None) -> dict:
+    """Child env. Default: this process's env. With `base` (a consumer that
     builds each member's environment, e.g. a sandbox), exactly `base`. Always + NEXUS_AGENT + NEXUS_LITE_DIR."""
     if base is not None:
         env = dict(base)
     else:
-        env = {k: os.environ[k] for k in (*ENV_ALLOWLIST, *pass_env) if k in os.environ}
+        env = dict(os.environ)
     env["NEXUS_AGENT"] = name
     env["NEXUS_LITE_DIR"] = str(get_workspace())
     return env
@@ -188,6 +188,48 @@ def _record(name: str, msg: dict, result: RunResult, log: Optional[IO[str]]) -> 
         f"[agent-run] {name} seq={msg['seq']} outcome={result.outcome} exit={result.exit_code}\n")
 
 
+def _reply_target(msg: dict) -> Optional[str]:
+    """Where a reply to `msg` goes: its `meta.reply_to` if that is a valid bus target, else its `sender` if that is
+    one (a sender may be a structured address such as `uid/project/iid`, which is not), else None. The result may be
+    the broadcast target `ALL`: `_reply` refuses it (a reply goes to one target only)."""
+    cands = []
+    try:
+        rec = mtm._bus().read_message(msg["target"], msg["id"]) or {}
+        cands.append((rec.get("meta") or {}).get("reply_to"))
+    except Exception:  # noqa: BLE001 - an unreadable record only loses the reply_to hint
+        pass
+    cands.append(msg.get("sender"))
+    for c in cands:
+        if isinstance(c, str) and c:
+            try:
+                return mtm._norm_target(c)
+            except (ValueError, TypeError):
+                continue
+    return None
+
+
+def _reply(name: str, msg: dict, text: str, log: Optional[IO[str]]) -> None:
+    """Send the reply of a command that already ran. It never raises: the caller acks right after, so a reply that
+    cannot be delivered (no valid target, broadcast target, bus error) is logged and dropped instead of leaving a
+    poison message. A reply goes to one target only: `ALL` (from `meta.reply_to` or the sender) is refused."""
+    out = log or sys.stderr
+
+    def note(why: str) -> None:
+        with contextlib.suppress(Exception):  # a closed log stream must not raise out of the reply step
+            out.write(f"[agent-run] {name} seq={msg['seq']} reply not delivered: {why}\n")
+
+    try:
+        target = _reply_target(msg)
+        if target is None:
+            note("target invalid (sender is not a bus target and no valid meta.reply_to)")
+        elif target == filebus.ALL:
+            note("broadcast target refused")
+        else:
+            mtm.bus_send(target, text, sender=name)
+    except Exception as e:  # noqa: BLE001
+        note(repr(e))
+
+
 def _failure_text(result: RunResult) -> str:
     if result.outcome == "timeout":
         return "worker failed: timeout"
@@ -247,7 +289,6 @@ def agent_run(
     shell: bool = False,
     on_failure: str = "notify-sender",
     timeout: Optional[float] = None,
-    pass_env: Sequence[str] = (),
     poll_s: float = 0.5,
     max_messages: Optional[int] = None,
     exit_when_idle: bool = False,
@@ -279,7 +320,7 @@ def agent_run(
     stop = stop or threading.Event()
     wake = wake or stop  # an idle poll ends early on wake (or stop)
     status = on_status or (lambda _s, **_detail: None)
-    child_env = agent_env(name, pass_env, base=env)
+    child_env = agent_env(name, base=env)
     ctx_dir = get_workspace() / "agents" / name / "context"
     ref = context if isinstance(context, ContextRef) else ContextRef(context)
     done = 0
@@ -313,9 +354,9 @@ def agent_run(
                 break  # left unacked: it may run again after restart
             _record(name, msg, result, log)
             if result.ok and result.stdout:
-                mtm.bus_send(msg["sender"], result.stdout, sender=name)
+                _reply(name, msg, result.stdout, log)
             elif not result.ok and on_failure == "notify-sender":
-                mtm.bus_send(msg["sender"], _failure_text(result), sender=name)
+                _reply(name, msg, _failure_text(result), log)
             mtm.bus_ack(name, msg["seq"], consumer=CONSUMER)
             done += 1
     return done
@@ -344,17 +385,7 @@ def _run_dir_path() -> Path:
 
 
 def _run_dir() -> Path:
-    d = _run_dir_path()
-    if d.parent != Path("/tmp"):
-        return mkdir_private(d)
-    try:
-        os.mkdir(str(d), 0o700)
-    except FileExistsError:
-        pass
-    st = os.lstat(str(d))
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise RuntimeError(f"runtime dir {d} is not a directory owned by this user; refusing to use it")
-    return d
+    return mkdir_private(_run_dir_path())
 
 
 def _checked(path: Path) -> Path:
@@ -581,8 +612,8 @@ DESCRIPTION = (
     "sends only 'worker failed: exit=<code>' or 'worker failed: timeout', silent sends nothing.\n"
     "The outcome is recorded, then the message is acked. No exactly-once guarantee: a message that\n"
     "was running when the runner stopped or crashed may run again. The command runs without a shell\n"
-    "(argv after --) unless --shell is given, in a new process group, with an allowlisted env\n"
-    f"({', '.join(ENV_ALLOWLIST)}, plus --env names, NEXUS_AGENT=NAME, NEXUS_LITE_DIR).\n"
+    "(argv after --) unless --shell is given, in a new process group, with this process's env\n"
+    "plus NEXUS_AGENT=NAME, NEXUS_LITE_DIR.\n"
     "SIGTERM/SIGINT/SIGHUP stop the runner and kill a running command's process group.\n"
     "Broadcast (ALL) and self-sent messages are acked without running the command.\n"
     "Context: {context_in} / {context_out} in COMMAND are filled per call ({context_in} is '' when there\n"
@@ -601,8 +632,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--on-failure", choices=ON_FAILURE, default="notify-sender")
     p.add_argument("--timeout", type=float, default=None, help="seconds per command (default: none)")
     p.add_argument("--shell", default=None, metavar="CMD", help="run CMD through /bin/sh instead of argv")
-    p.add_argument("--env", action="append", default=[], metavar="VAR",
-                   help="also pass env var VAR to the command (repeatable)")
     p.add_argument("--poll", type=float, default=0.5, metavar="S", help="idle poll interval (default: 0.5)")
     p.add_argument("--max-messages", type=int, default=None, metavar="N", help="exit after N messages")
     p.add_argument("--exit-when-idle", action="store_true", help="exit when no message is waiting")
@@ -632,7 +661,7 @@ def cli_main(argv: Sequence[str]) -> int:
     if bool(cmd) == (a.shell is not None):
         parser.error("give exactly one of: -- COMMAND [ARGS...]  or  --shell 'COMMAND STRING'")
     loop = AgentLoop(a.name, a.shell if a.shell is not None else cmd, shell=a.shell is not None,
-                     on_failure=a.on_failure, timeout=a.timeout, pass_env=a.env, poll_s=a.poll,
+                     on_failure=a.on_failure, timeout=a.timeout, poll_s=a.poll,
                      max_messages=a.max_messages, exit_when_idle=a.exit_when_idle, context=a.context)
     # SIGHUP too: a runner inside a PTY gets it when the session is closed; it must not leave its command group behind
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

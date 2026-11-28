@@ -72,7 +72,7 @@ def test_init_memoized_and_force(ws, monkeypatch):
     assert calls == [1]
 
 
-def test_connect_commits_rolls_back_and_closes(ws):
+def test_connect_commits_rolls_back_and_reuses(ws):  # connect() no longer closes: one process-wide connection per path
     nl.init(ws)
     with _db.connect() as c:
         c.execute("INSERT INTO messages (id) VALUES ('ok')")
@@ -80,11 +80,14 @@ def test_connect_commits_rolls_back_and_closes(ws):
         with _db.connect() as c:
             c.execute("INSERT INTO messages (id) VALUES ('bad')")
             raise ValueError
+    c.execute("SELECT 1")  # still open: reused, not closed
+    with _db.connect() as c2:
+        assert c2 is c
+        ids = [r["id"] for r in c2.execute("SELECT id FROM messages")]
+    assert ids == ["ok"]
+    _db._close_all()  # explicit teardown closes the cached connection
     with pytest.raises(sqlite3.ProgrammingError):
         c.execute("SELECT 1")
-    with _db.connect() as c:
-        ids = [r["id"] for r in c.execute("SELECT id FROM messages")]
-    assert ids == ["ok"]
 
 
 def _fds():

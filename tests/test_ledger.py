@@ -173,3 +173,16 @@ def test_scaffold_refuses_to_overwrite_a_driver_without_force(tmp_path):
     ledger.scaffold("x", drv, force=True)
     assert "EDIT BELOW" in drv.read_text()
     assert _cli(tmp_path, "scaffold", "x", "--out", str(drv)).returncode == 2
+
+
+def test_top_level_ledger_verb_matches_job_ledger(tmp_path):
+    led = tmp_path / "l.tsv"
+    e = {k: v for k, v in os.environ.items() if k != "RUN_DIR"}
+    e.update({"PYTHONPATH": str(ROOT), "NEXUS_LITE_DIR": str(tmp_path / ".nexus")})
+    run = lambda *a: subprocess.run([PY, "-m", "nexus_lite", "ledger", *a], capture_output=True, text=True, env=e,
+                                    cwd=tmp_path, timeout=120)
+    assert run("begin", "a", "--ledger", str(led)).returncode == 1  # RUN
+    assert run("mark", "a", "OK", "--ledger", str(led)).returncode == 0
+    r = run("step", "b", "--ledger", str(led), "--", "true")
+    assert r.returncode == 0 and "OK" in r.stdout
+    assert [x["status"] for x in __import__("nexus_lite.ledger", fromlist=["rows"]).rows(led)][-1] == "OK"

@@ -7,25 +7,20 @@ the scrolled rows with the expected output.
 
 | fixture | CLI (version) | what it is |
 |---|---|---|
-| `claude_2196_*`, `claude_2206_*`, `claude_2216_*` | Claude Code 2.1.196 / 2.1.206 / 2.1.216 | three 14 KB windows (stream start, middle, end) of a recorded worker session each: trust/permission dialogs, spinner, tool output, Korean text, box drawing |
-| `agy_111_*` | Antigravity CLI 1.1.1 | three windows of a worker session |
-| `agy_147` | Antigravity CLI 1.4.7 | a whole turn (prompt, working, answer) |
-| `codex` | OpenAI Codex 0.163 | startup (alternate screen, logo animation) |
-| `copilot` | GitHub Copilot CLI 1.0.107 | startup (alternate screen, tabs) |
-| `gemini` | Gemini CLI | startup, input box, repeated redraws (`ESC[2K ESC[1A`) |
-| `opencode` | opencode 2.2.5 | startup and typed input in its alternate-screen TUI (sync-output frames, Korean input) |
+| `claude_startup` | Claude Code | first-run theme picker (alternate screen, diff preview) |
+| `copilot` | GitHub Copilot CLI | startup (alternate screen, tabs, folder-trust prompt) |
+| `gemini` | Gemini CLI | folder-trust dialog and redraws (`ESC[2K ESC[1A`) |
+| `opencode` | opencode | startup and typed input in its alternate-screen TUI (Korean input) |
 | `shell` | bash | echo with CJK, `ls --color`, SGR, 120 lines of output, a long wrapped line, `less` (alternate screen) twice, `clear` |
 
-The Claude Code and Antigravity streams are `script -f` copies of nexus worker sessions of the `nexus` project;
-codex, copilot, gemini, opencode and bash were recorded fresh in an empty directory (no model call was made).
-`scripts/make_pty_goldens.py cut` cut the windows out (on a newline, never inside an escape sequence or a UTF-8
-character) and scrubbed them: e-mail addresses, token-shaped strings and the account name are replaced by same-length
-text, so wrapping is unchanged.
+Every stream is recorded by `scripts/record_pty_goldens.py` in a neutral environment (empty working directory
+`/var/tmp/pty-demo/demo`, empty HOME, no model call) and is never edited afterwards; the recorder refuses output that
+names the account, the uid, a UUID or an absolute home path. Longer session recordings are kept outside the public tree.
 
 ## How the expected output is made
 
 `python scripts/make_pty_goldens.py expect tests/fixtures/pty` (needs `pyte` and `wcwidth`, i.e. `pip install -e '.[dev]'`).
-The reference is the screen of nexus.code's turn detector: `pyte.Screen` + `ByteStream`, a counter and a deque of the
+The reference is the screen of a terminal-emulator turn detector: `pyte.Screen` + `ByteStream`, a counter and a deque of the
 rows that leave the top of a full-height scroll region (`ESC[3J` ignored, hence the test's `KeepScrollback`), with
 three adaptations that keep pyte from mis-rendering what real terminals render correctly:
 

@@ -27,11 +27,23 @@ _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def validate_bus_field(name: str, val: object) -> str:
-    """Typing guard + control-char/path-separator rejection for bus ids/targets/senders."""
+    """Typing guard + control-char/path-separator rejection for bus ids/targets (see `validate_sender` for senders)."""
     if not isinstance(val, str):
         raise TypeError(f"{name} must be str, got {type(val).__name__}")
     if not val or _CTRL_RE.search(val) or "/" in val or "\\" in val or val in (".", ".."):
         raise ValueError(f"invalid {name}: empty, control char or path separator")
+    return val
+
+
+def validate_sender(val: object) -> str:
+    """Typing guard for a message sender. Unlike a target, a sender may be a structured address such as
+    `uid/project/iid`: it is stored in the DB column, the message record and the body frontmatter, and is never a
+    file or directory name. Control chars (so no newline into the frontmatter), backslash, empty, `.` and `..`
+    are still rejected."""
+    if not isinstance(val, str):
+        raise TypeError(f"sender must be str, got {type(val).__name__}")
+    if not val or _CTRL_RE.search(val) or "\\" in val or val in (".", ".."):
+        raise ValueError("invalid sender: empty, control char or backslash")
     return val
 
 

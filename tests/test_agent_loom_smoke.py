@@ -51,8 +51,7 @@ def test_phase1_three_independent_one_shot_calls(ws):
     (ws / "work").mkdir()
     for i in range(3):
         mtm.bus_send("loomy", f"task {i}", sender="alice")
-    assert ar.agent_run("loomy", loom_shell(ws / "work", context=False), shell=True, exit_when_idle=True,
-                        pass_env=["LOOM_NO_AGENTS_MD"]) == 3
+    assert ar.agent_run("loomy", loom_shell(ws / "work", context=False), shell=True, exit_when_idle=True) == 3
     assert [r.strip() for r in replies()] == ["mock task complete"] * 3
 
 
@@ -60,8 +59,7 @@ def test_phase2_three_turns_continue_through_context_placeholders(ws):
     (ws / "work").mkdir()
     for i in range(3):
         mtm.bus_send("loomy", f"turn {i}", sender="alice")
-    ar.agent_run("loomy", loom_shell(ws / "work", context=True), shell=True, exit_when_idle=True,
-                 pass_env=["LOOM_NO_AGENTS_MD"])
+    ar.agent_run("loomy", loom_shell(ws / "work", context=True), shell=True, exit_when_idle=True)
     files = list((ws / "agents" / "loomy" / "context").iterdir())
     assert len(files) == 1
     users = [m["content"] for m in json.loads(files[0].read_text())["messages"] if m["role"] == "user"]

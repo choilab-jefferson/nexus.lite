@@ -1,4 +1,4 @@
-"""The roots index of ``nexus-lite job`` (parity with xrun's ``.xrun-roots``, #1151): a small file that lists every
+"""The roots index of ``nexus-lite job`` (parity with xrun's ``.xrun-roots``): a small file that lists every
 job root a ``job start`` used, so ``job list --all`` and ``job status NAME`` find runs started from other projects,
 worktrees or workspaces.
 

@@ -7,7 +7,7 @@
 | :--- | :--- |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/nexus_lite_colab_demo.ipynb) | **Core Multi-Agent Demo**: Persistent PTYs, message bus pointer injection, swarms, role pipelines, remote tunnel, and live `agy` CLI orchestration |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/qradiomics_medimage_colab_demo.ipynb) | **QRadiomics + MedImage Multi-Agent Demo**: 3D nodule spiculation/AHSN swarm, HIPAA DICOM de-identification pipeline, multi-modality CT/MRI/PET swarm, and Lung1 data-leakage & reproducibility audit |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/kernel_primitives_colab.ipynb) | **Kernel Primitives**: 3-tier memory (`stm`/`mtm`/`ltm`), Bus v3 multi-consumer cursors (`seq`, `consumer=`, `bus_ack`, offline redelivery, `bus_prune`), stdlib PTY sessions (`nexus_lite.pty`), code-tallied `ballot` voting, `cas` + `#nexus.ledger/2` step ledgers, `NEXUS_SENSITIVITY=phi` gate, and zero-preinstall remote compute (`run_local_sandbox` / `run_on_colab`) |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/kernel_primitives_colab.ipynb) | **Kernel Primitives**: 3-tier memory (`stm`/`mtm`/`ltm`), file bus with multi-consumer cursors (local `seq` index, `consumer=`, `bus_ack`, offline redelivery, `bus_prune`), stdlib PTY sessions (`nexus_lite.pty`), code-tallied `ballot` voting, `cas` + `#nexus.ledger/2` step ledgers, `NEXUS_SENSITIVITY=phi` gate, and zero-preinstall remote compute (`run_local_sandbox` / `run_on_colab`) |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/loom_multi_agent_colab.ipynb) | `loom` multi-agent build, IBSI Radiomics suite, and zero-preinstall remote compute bundle |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/local_llm_swarm_colab_t4.ipynb) | Free-tier T4 GPU local-LLM swarm (`gemma4:12b` via Ollama, no API keys) |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/local_llm_swarm_colab_a100_pro.ipynb) | Colab Pro A100 heterogeneous local-LLM swarm (`qwen3.8:27b` + `gemma4:12b`) |
@@ -113,7 +113,7 @@ A pre-configured dev container is included in `.devcontainer/devcontainer.json` 
   `http://127.0.0.1:8765/dashboard?token=<token>&refresh=3`
 
 #### 3. Docker & Local Linux / macOS
-> No `dtach` binary is needed: PTY sessions are served by the built-in stdlib server (`python -m nexus_lite.pty serve [-r winch] SOCK -- CMD...`; `nexus_lite.ptyd` stays as a compatibility shim for one release), which speaks the `dtach` 0.9 wire protocol, so `dtach` clients can still attach. `-A` attaches or creates (stale-socket safe), `-c` creates and attaches, `-N` runs in the foreground and exits with the program's exit code, `-z` is accepted. `NEXUS_LITE_DTACH=binary` opts back into an installed `dtach` binary. Specification: `docs/specs/pty-package.md`.
+> No `dtach` binary is needed: PTY sessions are served by the built-in stdlib server (`python -m nexus_lite.pty serve [-r winch] SOCK -- CMD...`), which speaks the `dtach` 0.9 wire protocol, so `dtach` clients can still attach. `-A` attaches or creates (stale-socket safe), `-c` creates and attaches, `-N` runs in the foreground and exits with the program's exit code, `-z` is accepted. `NEXUS_LITE_DTACH=binary` opts back into an installed `dtach` binary. Specification: `docs/specs/pty-package.md`.
 
 ```bash
 pip install -U nexus-lite
@@ -231,8 +231,8 @@ nexus-lite agent run analyst --timeout 300 -- python agent.py
 nexus-lite agent run analyst --shell './my-agent.sh | tee output.txt'   # shell only when asked
 ```
 
-The command runs without a shell unless `--shell` is given, in its own process group, with an allowlisted env
-(`PATH`, `HOME`, locale, `TMPDIR`, ..., `NEXUS_AGENT=NAME`, `NEXUS_LITE_DIR`; add more with `--env VAR`). SIGTERM/SIGINT/
+The command runs without a shell unless `--shell` is given, in its own process group, with this process's env
+plus `NEXUS_AGENT=NAME`, `NEXUS_LITE_DIR`. SIGTERM/SIGINT/
 SIGHUP stop the runner and kill a running command's group. One runner per name (a second exits with code 75). For scripts and
 tests: `--max-messages N`, `--exit-when-idle`; Python: `nexus_lite.agent_run.agent_run(name, argv, ...)`.
 
@@ -263,6 +263,8 @@ loop.start(); loop.wait(until="idle", timeout=60); loop.set_context("ctx.json");
 ```
 
 ## CLI Reference
+
+> `nxl` is a short alias for `nexus-lite` (same entry point).
 
 > Demo and orchestration subcommands (`demo`, `multi-tier`, `interact`, `cooperate`, `dashboard`) live in the separate `nexus-lite-demo` console script; `nexus-lite` is the kernel CLI only.
 
@@ -340,6 +342,13 @@ nexus-lite stm write --kind decision --status done --summary "Use modified Z-sco
 nexus-lite stm list
 nexus-lite stm pack
 
+# Content-addressed artifacts (CAS under <workspace>/cas)
+nexus-lite artifacts add results/model.bin && nexus-lite artifacts commit
+nexus-lite artifacts status; nexus-lite artifacts diff; nexus-lite artifacts root; nexus-lite artifacts refs
+nexus-lite artifacts show SHA                         # one stored manifest
+nexus-lite artifacts export --json > catalog.json      # refs + every reachable manifest (offline hand-off)
+nexus-lite artifacts push host:/path; nexus-lite artifacts pull host:/path; nexus-lite artifacts verify host:/path   # rsync over ssh
+
 # 5-Turn Peer-to-Peer Agent Interaction (interact) & Autonomous 5-Phase Cooperative Swarm (cooperate)
 nexus-lite-demo interact --goal "Implement and peer-review a 3D NIfTI affine validator"
 nexus-lite-demo cooperate \
@@ -359,6 +368,15 @@ nexus-lite-demo demo lung1-audit --agent claude    # Demo 4: NSCLC-Radiomics (Lu
 ```
 
 ---
+
+### Library notes (new in v0.5.0)
+
+- `nexus_lite.workspace(path)` is a context manager that scopes every workspace-relative call to `path` for the current
+  context (a contextvar; no environment mutation). `NEXUS_LITE_LTM_DIR` points the wiki (LTM) at its own root.
+- `nexus_lite.store`: the kernel key-value `Store` contract with a stdlib sqlite backend (`SqliteStore`).
+- `nexus_lite.compute_jobs`: the detached `submit` / `status` / `fetch` / `cancel` contract. It ships no backend of its own;
+  backends are plugins (entry point group `nexus_lite.compute_backends`) or `register_backend(...)`.
+- `nexus-lite agent run`: a reply goes to `meta.reply_to` when set, else to the sender (see CHANGELOG v0.5.0).
 
 ## Practical Medical Imaging & Radiomics Demos (`qradiomics` + `medimage`)
 
@@ -456,7 +474,7 @@ We gratefully acknowledge **Google** for providing **Gemini 4 Argon** access and
 
 ## Releasing
 
-Releases are squash-commit snapshots (one per release, history kept) pushed to GitHub by a maintainer; see [docs/RELEASE.md](docs/RELEASE.md).
+Releases are squash-commit snapshots (one per release, history kept) pushed to GitHub by a maintainer.
 
 ## loom multi-agent on Colab
 

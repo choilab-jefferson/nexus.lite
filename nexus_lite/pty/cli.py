@@ -10,8 +10,7 @@ nexus_lite.pty.cli — command line of the PTY primitive (``python -m nexus_lite
 missing or stale (never two masters for one socket); ``-c`` creates and attaches; ``-N`` runs the server in the
 foreground without forking and exits with the program's exit code; ``-z`` is accepted and does nothing.
 
-The pre-package forms stay valid: ``[-r m] SOCK -- CMD...`` (create) and ``-a SOCK [-e CHAR | -E] [-r m]`` (attach),
-with or without the ``serve``/``attach`` word (``python -m nexus_lite.ptyd`` is the same command).
+The short form ``[-r m] SOCK -- CMD...`` (create) works without the ``serve`` word.
 """
 
 from __future__ import annotations
@@ -52,10 +51,7 @@ def main(args: Optional[Sequence[str]] = None) -> int:
         if a == "--":
             i += 1
             break
-        if a == "-a" and i + 1 < len(args):  # legacy: attach to SOCK
-            mode, sock = "attach", args[i + 1]
-            i += 2
-        elif a == "-r" and i + 1 < len(args) and args[i + 1] in REDRAW_METHODS:
+        if a == "-r" and i + 1 < len(args) and args[i + 1] in REDRAW_METHODS:
             redraw = REDRAW_METHODS[args[i + 1]]
             i += 2
         elif a == "-e" and i + 1 < len(args) and parse_detach_char(args[i + 1]) is not None:

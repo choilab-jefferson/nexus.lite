@@ -19,6 +19,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from . import cas
 from .artifacts import mkdir_private, write_private
 
+__all__ = ["SCHEMA", "load", "record", "record_many", "by_sha256", "by_artifact_id", "forget"]
+
 SCHEMA = 1
 DEFAULT_LABEL = "workspace"
 

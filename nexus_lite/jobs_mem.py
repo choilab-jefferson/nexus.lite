@@ -1,4 +1,4 @@
-"""Opt-in per-job memory cap for ``nexus-lite job start --mem-max SIZE`` (parity with xrun's ``--mem-limit``, #1151).
+"""Opt-in per-job memory cap for ``nexus-lite job start --mem-max SIZE`` (parity with xrun's ``--mem-limit``).
 
 No cap unless asked. When asked, the best available mechanism enforces it, so a runaway job dies ALONE instead of
 OOM-killing the machine or container:
