@@ -2,6 +2,18 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.5.2
+
+### Fixed
+- **Loom multi-agent demo** passed `--no-stm` to loom, a flag loom removed in v0.2.3, so every live-provider run failed immediately with "flag provided but not defined". The flag is dropped, and a test now checks the demo's loom flags against the installed `loom run --help`.
+- **`run_on_colab(ssh_host=...)`** no longer routes to an ambient Colab tunnel (`NEXUS_COLAB_URL`, `./.nexus/tunnel.json`, or `/content/.nexus/tunnel.json`); an explicit SSH target wins, as `bootstrap_out` already did.
+
+### Added
+- **`loom_multi_agent_colab.ipynb`**: a new section runs a three-step `LoomStateLoop` on loom's offline mock provider and shows each step chaining the previous step's `loom.context.v1` context.
+
+### Changed
+- **Public CI** now runs the whole `tests/` suite on Python 3.10 and 3.12 (it used to run a subset of test files).
+
 ## v0.5.1
 
 ### Changed

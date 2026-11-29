@@ -1401,6 +1401,16 @@ def test_compute_colab_ssh_mocked(monkeypatch, tmp_path):
             timeout=timeout,
         )
 
+    # Hermetic: no ambient tunnel (env, cwd/.nexus/tunnel.json, /content/.nexus/tunnel.json) and no real network.
+    for k in ("NEXUS_COLAB_URL", "NEXUS_COLAB_TOKEN", "NEXUS_COLAB_SSH"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(nl.compute, "_discover_colab_tunnel", lambda: ("http://ambient-tunnel.invalid", "tok"))
+
+    def no_network(*a, **k):
+        raise AssertionError("real network call in ssh-mocked test")
+
+    monkeypatch.setattr(nl.compute.urllib.request, "urlopen", no_network)
     monkeypatch.setattr(nl.compute, "_run_ssh_stdin", fake_ssh_stdin)
     res = nl.run_on_colab(
         ssh_host="colab-host",

@@ -417,6 +417,8 @@ def run_on_colab(
         raise ValueError("pass either url or colab_session, not both")
     if session:
         resolved_url = ""
+    if ssh_host and ssh_host.strip() and not session and not url:
+        resolved_url = ""  # an explicit ssh_host beats an ambient tunnel (NEXUS_COLAB_URL, tunnel.json)
     if bootstrap_out and not session and not url and not ssh_host:
         resolved_url, resolved_ssh = "", ""  # an explicit bootstrap_out beats an ambient tunnel/SSH (env, tunnel.json)
     mode = ("colab-cli" if session else "tunnel" if resolved_url else ("ssh" if resolved_ssh else "bootstrap"))

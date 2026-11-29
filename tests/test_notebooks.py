@@ -49,3 +49,21 @@ def test_kernel_primitives_notebook_code_cells_run(tmp_path):
         and "BLOCKED" in r.stdout
         and "run_on_colab result" in r.stdout
     )
+
+
+def test_loom_state_loop_notebook_cells_run(tmp_path):
+    from nexus_lite.loom import find_loom
+    if not find_loom():
+        pytest.skip("no loom binary")
+    nb = json.loads((NB_DIR / "loom_multi_agent_colab.ipynb").read_text())
+    src = "\n\n".join(
+        "".join(c["source"]) for c in nb["cells"]
+        if c["cell_type"] == "code" and ("LoomStateLoop" in "".join(c["source"]) or "context-step" in "".join(c["source"]))
+    )
+    assert "LoomStateLoop" in src
+    script = tmp_path / "nb.py"
+    script.write_text(src)
+    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120, cwd=tmp_path,
+                       env={**__import__("os").environ, "PYTHONPATH": str(ROOT)})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "schema_version=loom.context.v1" in r.stdout and "step 3:" in r.stdout

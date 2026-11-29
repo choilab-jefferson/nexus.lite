@@ -224,16 +224,22 @@ class Inject:
         return base in spec or "all" in spec
 
 
-def agent(loom, role, provider, prompt, ws, extra_env, max_turns=2, allow=(), timeout=None) -> AgentResult:
-    """Run one loom agent in `ws`; never raises. Status names the failure mode, err summarises stderr."""
+def build_argv(loom, prompt, provider, ws, max_turns=2, allow=()) -> list:
+    """argv for one loom one-shot run; every flag must exist in `loom run --help`."""
     cmd = [loom, "-p", prompt, "--provider", provider, "--workspace", ws, "--json",
-           "--no-agents-md", "--no-stm", "--max-turns", str(max_turns)]
+           "--no-agents-md", "--max-turns", str(max_turns)]
     for a in allow:
         cmd += ["--allow-cmd", a]
     if provider in MODELS:
         cmd += ["--model", MODELS[provider]]
     elif os.environ.get("LOOM_MODEL") and not is_mock(provider):
         cmd += ["--model", os.environ["LOOM_MODEL"]]
+    return cmd
+
+
+def agent(loom, role, provider, prompt, ws, extra_env, max_turns=2, allow=(), timeout=None) -> AgentResult:
+    """Run one loom agent in `ws`; never raises. Status names the failure mode, err summarises stderr."""
+    cmd = build_argv(loom, prompt, provider, ws, max_turns, allow)
     env = {k: v for k, v in os.environ.items()
            if k in ("PATH", "HOME", "LANG", "TMPDIR", "OLLAMA_HOST") or k.startswith("LOOM_")}  # e.g. LOOM_MAX_OUTPUT_TOKENS
     env.update(extra_env)

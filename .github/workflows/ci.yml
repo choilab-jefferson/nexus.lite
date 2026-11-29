@@ -8,17 +8,21 @@ on:
   workflow_dispatch:
 
 jobs:
-  test-colab-sim-and-demos:
-    name: Pytest (Core + Fake Colab/Drive Sync + QRadiomics Demos)
+  pytest:
+    name: Pytest (full tests/ suite, Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]  # min per pyproject requires-python, and newest classified
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
 
       - name: Install nexus-lite, qradiomics, and test dependencies
@@ -26,20 +30,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,demos]" "pydantic>=2.7" "qradiomics>=0.9.8"
 
-      - name: Run Core & Fake Colab/Google Drive Sync Tests
-        run: |
-          pytest -v tests/test_nexus_lite.py
-
-      - name: Run QRadiomics + MedImage Multi-Agent Demo & Colab Simulation Tests
-        run: |
-          pytest -v tests/test_qradiomics_medimage_demos.py -k "not test_live_agy"
-
-      - name: Run loom adapter + multi-agent example tests (no loom binary, no API keys)
-        run: |
-          pytest -v tests/test_loom*.py
-
-      - name: Install released loom (explicit, sha256-verified) and run contract test
+      - name: Install released loom (explicit, sha256-verified)
         run: |
           export LOOM_BIN="$(python -c 'from nexus_lite import loom; print(loom.install_loom(dest="/tmp/loom"))')"
           "$LOOM_BIN" capabilities --json
-          pytest -v -rs tests/test_loom_contract.py
+          echo "LOOM_BIN=$LOOM_BIN" >> "$GITHUB_ENV"
+
+      # The exported tree has no nexus_lite_private/ and no tests_private/; this runs everything public.
+      - name: Run the whole tests/ suite
+        run: |
+          pytest -q -rs tests/ -k "not test_live_agy"
+
+  # Stable required-check name for branch protection (docs/RELEASE.md); gates on the matrix above.
+  ci:
+    name: Nexus-Lite & QRadiomics CI
+    needs: pytest
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all matrix jobs to pass
+        run: |
+          test "${{ needs.pytest.result }}" = "success"
