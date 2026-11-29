@@ -120,3 +120,12 @@ def test_kv_update_gives_up_when_always_contended(st):
         return o
     with pytest.raises(RuntimeError):
         kv_update(st, "c", always, attempts=3)
+
+
+def test_kv_update_none_writes_nothing(st):
+    from nexus_lite.store import kv_update
+    kv_update(st, "k", lambda o: {"a": 1})
+    assert kv_update(st, "k", lambda o: None) is None
+    assert st.get("k") == '{"a": 1}'
+    assert kv_update(st, "missing", lambda o: None) is None
+    assert st.get("missing") is None

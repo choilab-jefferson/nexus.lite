@@ -277,5 +277,5 @@ nbs["kernel_primitives_colab.ipynb"] = kernel_primitives_nb()
 
 nbs["loom_multi_agent_colab.ipynb"] = loom_multi_agent_nb()
 for n, nb in nbs.items():
-    (OUT / n).write_text(json.dumps(nb, indent=1, ensure_ascii=False))
+    (OUT / n).write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n")
     print("wrote", n)

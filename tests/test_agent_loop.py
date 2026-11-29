@@ -184,3 +184,23 @@ def test_external_set_during_a_call_wins_over_its_output(loops, tmp_path):
     assert lp.wait(until="idle", timeout=10)
     ask.n += 1  # the slow call's reply ("1")
     assert ask(lp, "c") == "100"
+
+
+def test_busy_means_the_calls_input_context_is_already_fixed(loops, tmp_path):
+    """Regression: a set_context made right after `busy` must not become the running call's input (it would then
+    be overwritten by that call's own output). A slow busy callback widens the old window deterministically."""
+    lp = counter_loop(loops, tmp_path)
+    lp.on_status_change(lambda old, new: time.sleep(0.4) if new == "busy" else None)
+    lp.start()
+    assert ask(lp, "a") == "0"
+    assert lp.wait(until="idle", timeout=5)
+    mtm.bus_send("worker", "slow", sender="alice")
+    lp.wake()
+    assert lp.wait(until="busy", timeout=5)
+    ext = tmp_path / "ext.ctx"
+    ext.write_text("100")
+    lp.set_context(str(ext))
+    (tmp_path / "gate").write_text("go")
+    assert lp.wait(until="idle", timeout=10)
+    ask.n += 1
+    assert ask(lp, "c") == "100"

@@ -1337,7 +1337,18 @@ def test_compute_local_sandbox_and_file_collection(tmp_path):
     assert res["artifacts"]["out.txt"] == "HELLO REMOTE LITE"
 
 
-def test_compute_colab_bootstrap_and_tunnel(tmp_path):
+def test_compute_colab_bootstrap_out_beats_an_ambient_tunnel(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEXUS_COLAB_URL", "http://127.0.0.1:9")  # an ambient tunnel must not hijack bootstrap_out
+    monkeypatch.setenv("NEXUS_COLAB_SSH", "some-host")
+    out = tmp_path / "b.py"
+    res = nl.run_on_colab(python="RESULT = 1", bootstrap_out=str(out))
+    assert res["ok"] is True and res["mode"] == "bootstrap" and out.is_file()
+
+
+def test_compute_colab_bootstrap_and_tunnel(tmp_path, monkeypatch):
+    for k in ("NEXUS_COLAB_URL", "NEXUS_COLAB_TOKEN", "NEXUS_COLAB_SSH"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.chdir(tmp_path)
     """Verify run_on_colab generates a standalone runnable script and also works over an active HTTP tunnel."""
     from nexus_lite.colab import tunnel as colab_tunnel
 

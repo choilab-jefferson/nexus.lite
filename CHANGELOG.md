@@ -2,6 +2,18 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.5.1
+
+### Changed
+- **`store.kv_update`**: `fn` returning `None` now writes nothing and `kv_update` returns `None` (it used to store JSON `null`). `fn(None)` for a missing key is unchanged.
+
+### Fixed
+- **`loom.LOOM_VERSION`** is `0.5.0` (was a stale `0.4.0`).
+- **`LoomStateLoop`** passed a plain-text file as `--context-in`, which loom v0.5.0 rejects (exit 2, "invalid context JSON"), so every run failed. It now chains loom's own `--context-out` (`loom.context.v1`) into the next step's `--context-in` and sends the frozen system/pack text via `--context-pack`. `render_context` is replaced by `render_pack`, and the unused `max_context_chars` argument is gone (loom compacts the history itself).
+- **`AgentLoop`**: a `set_context` made right after a call turned busy could become that call's input and then be overwritten by the call's own output; the context is now read before the loop reports `busy`, so an external set made during a call wins.
+- **`run_on_colab(bootstrap_out=...)`** now always writes the standalone bootstrap script, even when an ambient tunnel (`NEXUS_COLAB_URL`/`NEXUS_COLAB_SSH` or a `tunnel.json`) is present; pass `url`, `ssh_host` or `colab_session` to use a tunnel.
+- **`examples/make_notebooks.py`** writes a trailing newline, matching the release notebook stripper, so the generated notebooks stay byte-identical in the published tree.
+
 ## v0.5.0
 
 Short alias: the console script `nxl` runs the same entry point as `nexus-lite`.

@@ -335,13 +335,13 @@ def agent_run(
                 if wake is not stop:
                     wake.clear()
                 continue
-            status("busy", seq=msg["seq"])
             out = None
             argv = command
             if _uses_context(command):
                 out = mkdir_private(ctx_dir) / f"{msg['seq']}.ctx"
-                current, gen = ref.get()
+                current, gen = ref.get()  # fixed BEFORE `busy`: a set_context seen after `busy` is an external change
                 argv = expand_command(command, current or "", str(out))
+            status("busy", seq=msg["seq"])
             result = run_command(argv, msg["content"] or "", env=child_env, shell=shell, cwd=cwd,
                                  timeout=timeout, stop=stop, log=log)
             if out is not None and not ref.advance(gen, lambda cur: _promote(cur, out, ctx_dir, result.ok)):

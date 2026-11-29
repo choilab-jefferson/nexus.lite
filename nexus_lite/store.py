@@ -106,10 +106,13 @@ class SqliteStore:
 
 def kv_update(store: Store, key: str, fn: Callable[[Any], Any], ttl: Optional[float] = None, attempts: int = 50) -> Any:
     """JSON read-modify-write of one key: new = fn(current object or None); stored via cas_row, retried when another
-    writer got in between. `ttl` applies when the key is created (an update keeps the key's expiry). Returns new."""
+    writer got in between. `ttl` applies when the key is created (an update keeps the key's expiry). Returns new.
+    If fn returns None nothing is written and None is returned (fn still gets None for a missing key)."""
     for _ in range(attempts):
         cur = store.get(key)
         new = fn(json.loads(cur) if cur is not None else None)
+        if new is None:
+            return None
         blob = json.dumps(new)
         if (store.set(key, blob, nx=True, ttl=ttl) if cur is None else store.cas_row(key, cur, blob)):
             return new

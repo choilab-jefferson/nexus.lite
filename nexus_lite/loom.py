@@ -23,7 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 # Pinned released loom binary. Nothing here downloads anything:
 # install_loom() is the only network path and runs only when called explicitly.
-LOOM_VERSION = "0.4.0"
+LOOM_VERSION = "0.5.0"
 LOOM_RELEASE_BASE = "https://github.com/choilab-jefferson/nexus.loom/releases/download/v{version}"
 # Optional env override of the release base URL (directory holding the assets).
 LOOM_INSTALL_URL = os.environ.get("LOOM_INSTALL_URL")
@@ -631,37 +631,29 @@ class StepRecord:
 class LoomStateLoop:
     """Bounded iterate-until-verified loop around LoomAdapter.
 
-    Each step writes an append-only context file for `loom --context-in`
-    (blocks 1-3 never change between steps, so prefix caches stay hot), runs
-    loom, reads `--context-out`, calls `verify(result) -> bool`, and checkpoints
-    step metadata to lite.db. Stops on verify success, a non-retryable status,
-    or `max_steps` (default NEXUS_MAX_STEPS, else 10).
+    The frozen system spec and context pack go to loom once per step via `--context-pack` (the cached
+    prompt prefix, so it never changes between steps). The conversation is loom's own `loom.context.v1`:
+    step N's `--context-out` file is chained as step N+1's `--context-in` (lite never writes that JSON).
+    Each step's prompt is the goal plus the previous verifier output. After each run it calls
+    `verify(result) -> bool` and checkpoints step metadata to lite.db. Stops on verify success, a
+    non-retryable status, or `max_steps` (default NEXUS_MAX_STEPS, else 10).
     """
 
     def __init__(self, adapter: Optional[LoomAdapter] = None, *, run_id: str,
                  system: str = "", pack: str = "", max_steps: Optional[int] = None,
-                 max_context_chars: int = 24000, checkpoint: bool = True):
+                 checkpoint: bool = True):
         self.adapter = adapter or LoomAdapter()
         self.run_id = run_id
         self.system = system
         self.pack = pack
         self.max_steps = max_steps if max_steps is not None else _max_steps_default()
-        self.max_context_chars = max_context_chars
         self.checkpoint = checkpoint
         self.ledger: List[str] = []
         self.records: List[StepRecord] = []
 
-    def render_context(self, goal: str, verifier_output: str = "") -> str:
-        """Frozen system, frozen pack, append-only ledger, then current goal."""
-        head = f"[Frozen Role / System Spec]\n{self.system}\n\n[Frozen Context Pack]\n{self.pack}\n\n"
-        tail = f"\n[Current Step Goal & Verifier Output]\n{goal}\n{verifier_output}\n"
-        ledger = list(self.ledger)
-        budget = self.max_context_chars - len(head) - len(tail)
-        # Bound size by dropping the oldest entries; the surviving prefix stays stable
-        # once the ledger is at the cap (older steps are elided, never rewritten).
-        while ledger and sum(len(e) + 1 for e in ledger) > budget:
-            ledger.pop(0)
-        return head + "[Append-Only Step Ledger]\n" + "\n".join(ledger) + tail
+    def render_pack(self) -> str:
+        """Frozen system spec + frozen context pack: text for `--context-pack`."""
+        return f"[Frozen Role / System Spec]\n{self.system}\n\n[Frozen Context Pack]\n{self.pack}\n"
 
     def _save(self, rec: StepRecord) -> None:
         from . import _db
@@ -675,15 +667,20 @@ class LoomStateLoop:
     def run(self, goal: str, verify, **run_kwargs) -> List[StepRecord]:
         verifier_output = ""
         extra = list(run_kwargs.pop("extra_args", None) or [])
+        prev_ctx = None  # last context file loom wrote (loom.context.v1)
         with tempfile.TemporaryDirectory() as d:
+            pack = os.path.join(d, "pack.txt")
+            Path(pack).write_text(self.render_pack(), encoding="utf-8")
             for n in range(1, self.max_steps + 1):
-                cin, cout = os.path.join(d, "ctx-in.txt"), os.path.join(d, "ctx-out.txt")
+                cout = os.path.join(d, f"ctx-{n}.json")
+                args = extra + ["--context-pack", pack, "--context-out", cout]
+                if prev_ctx:
+                    args += ["--context-in", prev_ctx]
+                prompt = goal if not verifier_output else f"{goal}\n\n{verifier_output}"
+                res = self.adapter.run_prompt(prompt, extra_args=args, **run_kwargs)
                 if os.path.exists(cout):
-                    os.remove(cout)  # never reuse a previous step's output
-                Path(cin).write_text(self.render_context(goal, verifier_output), encoding="utf-8")
-                res = self.adapter.run_prompt(
-                    goal, extra_args=extra + ["--context-in", cin, "--context-out", cout], **run_kwargs)
-                out = Path(cout).read_text(encoding="utf-8", errors="replace") if os.path.exists(cout) else ""
+                    prev_ctx = cout  # a failed step that reached the engine still wrote context
+                out = res.stdout or ""
                 verified = bool(res.ok and verify(res))
                 rec = StepRecord(n, res.status, verified, goal, out)
                 self.records.append(rec)

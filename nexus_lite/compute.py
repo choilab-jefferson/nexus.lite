@@ -400,7 +400,8 @@ def run_on_colab(
        bundle over `POST <url>/exec` (`{"python": runner_src}`) and returns the parsed JSON result.
     2. `ssh_host` (or `NEXUS_COLAB_SSH`): Streams the self-extracting `nexus_lite` bundle over
        `ssh <ssh_host> python3 -`.
-    3. `bootstrap_out` (or when no tunnel/SSH is configured): Writes a single self-contained `.py`
+    3. `bootstrap_out` (always, unless `url`/`ssh_host`/`colab_session` is passed explicitly; an ambient tunnel or
+       SSH from the environment does not override it; also the default when none is configured): Writes a single self-contained `.py`
        file (e.g. on Google Drive or local disk) that any bare Colab notebook can run via
        `!python3 <file.py>` with zero git clone and zero pip install.
     """
@@ -416,6 +417,8 @@ def run_on_colab(
         raise ValueError("pass either url or colab_session, not both")
     if session:
         resolved_url = ""
+    if bootstrap_out and not session and not url and not ssh_host:
+        resolved_url, resolved_ssh = "", ""  # an explicit bootstrap_out beats an ambient tunnel/SSH (env, tunnel.json)
     mode = ("colab-cli" if session else "tunnel" if resolved_url else ("ssh" if resolved_ssh else "bootstrap"))
     runner_src, bundle_sha, resolved_job_id = pack_self_contained_script(
         python=python,
