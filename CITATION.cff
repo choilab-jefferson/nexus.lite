@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use nexus-lite in your research or workflows, please cite it as below."
+title: "nexus-lite: Zero-Server Colab-Ready Multi-Agent Orchestration Primitives"
+type: software
+authors:
+  - family-names: Choi
+    given-names: Wookjin
+    orcid: "https://orcid.org/0000-0001-8038-5876"
+    affiliation: "Sidney Kimmel Medical College, Thomas Jefferson University"
+repository-code: "https://github.com/choilab-jefferson/nexus.lite"
+url: "https://qradiomics.com/nexus-lite/"
+license: MIT
+version: "0.5.2"
+date-released: "2026-11-29"
+keywords:
+  - multi-agent
+  - ai-agents
+  - llm-agents
+  - google-colab
+  - orchestration
+  - python
