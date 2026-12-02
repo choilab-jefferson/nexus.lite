@@ -51,6 +51,10 @@ def _isolated_store(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("NEXUS_LITE_HOME", str(ws))
     monkeypatch.setenv("NEXUS_LITE_DIR", str(ws))  # _db.get_workspace prefers it over HOME
     monkeypatch.delenv("NEXUS_STM_DIR", raising=False)
+    # An agent shell pins NEXUS_PROJECT_ID to the host project. stm.get_stm_root() then finds that project under
+    # ~/.local/share/nexus/stm and writes demo/test tasks into the REAL flow. Without it the id is
+    # derived from the tmp workspace, which has no system STM, so everything stays under <ws>/stm.
+    monkeypatch.delenv("NEXUS_PROJECT_ID", raising=False)
     monkeypatch.setenv("NEXUS_LITE_SOCK_DIR", str(socks))
 
 

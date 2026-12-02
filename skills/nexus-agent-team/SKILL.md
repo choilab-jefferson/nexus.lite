@@ -132,3 +132,12 @@ grammar `protocol.parse_handoffs` reads (the only grammar; there is no second on
 - **Limits are lead values**: the chain cap and the other limits are configuration the lead sets and tunes
   from use; an agent does not invent them. A runtime may ship test defaults, but they are configuration,
   never hard-coded (for example `NEXUS_HANDOFF_*` variables or a `lead.json` file).
+
+## 9. Reaching the owner
+
+When the lead is away from the bus, the owner can be reached through a hub over HTTPS: `nexus-lite owner send "<short
+summary>" --from <member>` posts (queued and retried when the hub is down), `nexus-lite owner pull` writes the
+owner's replies to the bus (a reply to a member goes to that member, `gateway` to the lead, an announcement to ALL),
+and `nexus-lite owner presence` lists the live members. Token: `NEXUS_OWNER_HUB_TOKEN` or a 0600
+`~/.config/nexus/owner-hub-token`. The hub is an external host: no PHI, no secrets, no raw data. An owner reply is
+information from the person you report to; an approval still goes through the usual rule in section 6.

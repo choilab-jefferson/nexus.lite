@@ -2,6 +2,30 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.5.3
+
+### Added
+- **`nexus-lite owner send|pull|presence`**: a direct HTTPS client for the owner hub, for hosts that run nexus-lite only. `send` is idempotent (a message id) and a failed send is queued in the lite store and retried by the next `send` or `pull`; `pull` writes each reply to the bus for the member in `to_agent` (`gateway` to the lead, `*` announcements to ALL), acks, and dedupes by message id; `presence` posts the live members. Token from `$NEXUS_OWNER_HUB_TOKEN` or a 0600 file, never printed; HTTPS only.
+- **`nexus-lite pyexec`**: a persistent per-workspace Python kernel (detached, unix socket under `.nexus/pyexec/`) that runs a file with state kept across calls. Audit-hook guard rails (no subprocess, sockets or ctypes; `open` confined to the workspace), memory/CPU/wall limits, idle stop, and PHI-scanned output (`nexus_lite.phi.phi_scan`, exit code 3). The audit hook is a guard rail, not a sandbox. See `docs/pyexec.md`.
+- **`owner presence`** also lists active non-PTY bus members (`--members FILE` names them explicitly) and posts one directory row per team member (project, iid, provider, model, role, agent, main, state, last seen), so a lite host appears in the owner hub's seat picker.
+- **`nexus-lite owner pull --watch [--wait 25]`** long-polls the owner hub (`GET /api/agent/replies?...&wait=S`) so replies reach the bus at once instead of on a periodic pull. A network error backs off 2 s to 60 s; a hub that does not long-poll is pulled every 10 s.
+- **Meeting rooms in `nexus-lite owner`**: `owner send --to room:<id> "text"` (and `owner.send(text, to="room:<id>")`) posts into a room the owner opened and seated this host in. `owner pull` keeps `room_id` in the bus message `meta`, and the text names the room and how to answer. A refused post (no seat, room closed or unknown, text over 4000 characters) moves to `owner/dead/*` with the reason and is not retried.
+
+### Changed
+- **`nexus-lite owner` state is kept per hub URL**: the cursor, the send queue, dead letters and the seen set live under `owner/<key>/`, where `<key>` is a short hash of the normalized hub URL, so a host that switches endpoint (for example a laptop with the VPN on or off) never mixes cursors or queues. A send stays under the URL it was queued for and is flushed when that endpoint is active again. State from earlier versions is moved under the current URL on first use, nothing is lost. An optional `~/.config/nexus/hub-token.<key>` (0600) is read before the shared `~/.config/nexus/owner-hub-token` file. The hub URL comes from `$NEXUS_OWNER_HUB_URL`; there is no built-in default.
+- **`nexus-lite owner`** also accepts plain `http` for Kubernetes service hosts (`*.svc`, `*.svc.cluster.local`; the traffic stays inside the cluster), matched on the parsed hostname suffix. Any other `http` URL except loopback is still refused.
+- **`phi_scan` default profile is `conservative`**, a light last wall for data that is already de-identified: it holds only certain identifiers (SSN, email, formatted phone, labelled date of birth, patient-anchored names, street addresses). Number-only and likely-to-hit rules (URL, IP, MAC, VIN, record ids, bare dates, ZIP, age, 7+ digit ids, a bare `Name:` label) moved to the explicit `aggressive` profile.
+
+### Fixed
+- **`nexus-lite job` on macOS**: the job engine no longer needs /proc. Process start time and boot time come from `ps -o lstart=` / `sysctl kern.boottime` (a boot time that moves by a clock adjustment within 120 s is still the same boot), `stop` also ends children that left the job's process group (found through `ps`), and `--mem-max` uses a `ps -o rss=` watchdog. Linux is unchanged. `scripts/macos_job_smoke.sh` checks it on a real Mac.
+- **Loom loop wake-up** now reaches `loom serve` when `XDG_RUNTIME_DIR` or `NEXUS_BUS_RUN_DIR` is set: both are passed to loom, so lite and loom bind and notify in the same wake-up socket directory. Before, replies arrived only on loom's 30 s rescan.
+- **`phi_scan`** runs in linear time on long output (the email rule no longer rescans a long run without `@`), and a float is no longer taken for a phone number or a VIN.
+- **`pyexec` replies over ~8 KiB** arrive whole on macOS/BSD: the accepted socket no longer inherits the listener's non-blocking mode, which cut a long reply and made the client report a dead kernel (exit 125).
+- **`agent_run`** refuses a broadcast (`ALL`) reply target by its own check, and an invalid `reply_to` falls back to the sender.
+- **Tests and demos** run against a temporary workspace store: the project id from the host environment is cleared, so a suite run can no longer write into a real workspace flow.
+- **Public release checks**: internal references were removed from exported files, and a CI job now exports the public tree on every merge request and checks it for leaks.
+- **Public CI** installs `qradiomics` only on Python 3.11+ (its 0.9.x releases require it), so the Python 3.10 leg no longer fails at install.
+
 ## v0.5.2
 
 ### Fixed

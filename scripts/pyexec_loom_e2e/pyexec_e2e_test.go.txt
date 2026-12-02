@@ -1,0 +1,58 @@
+package engine
+
+// Copied into a scratch checkout of nexus.loom by run.sh (never committed to loom). Two scripted run_script calls with
+// interpreter [<nexus-lite wrapper>, "pyexec"]: the second must see the first's variable, through loom's real
+// allowlist, env scrub and process-group cleanup.
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/choilab-jefferson/nexus.loom/pkg/policy"
+	"github.com/choilab-jefferson/nexus.loom/pkg/providers"
+	"github.com/choilab-jefferson/nexus.loom/pkg/trace"
+)
+
+func TestPyexecSharesStateAcrossRunScripts(t *testing.T) {
+	nxl := os.Getenv("PYEXEC_NXL")
+	if nxl == "" {
+		t.Skip("PYEXEC_NXL not set")
+	}
+	ws := t.TempDir()
+	t.Cleanup(func() {
+		c := exec.Command(nxl, "pyexec", "--stop")
+		c.Dir = ws
+		_ = c.Run()
+	})
+	pol := policy.DefaultPolicyConfig(ws)
+	pol.AllowCommands = [][]string{{nxl, "pyexec"}}
+	interp := []any{nxl, "pyexec"}
+	mock := providers.NewScriptedMockProvider(
+		toolCallResp("1", "run_script", map[string]any{"path": "a.py", "content": "x = 20\nprint('first call set x')\n", "interpreter": interp}),
+		toolCallResp("2", "run_script", map[string]any{"path": "b.py", "content": "x += 22\nprint('x =', x)\nprint('ssn 123-45-6789')\n", "interpreter": interp}),
+		providers.Response{Content: "done", RawStopReason: "stop"},
+	)
+	var buf bytes.Buffer
+	res := RunTask(context.Background(), TaskSpec{Instruction: "go"}, pol, mock, trace.NewWriter(&buf))
+	if res.ExitCode != policy.ExitOK {
+		t.Fatalf("%s/%d: %s", res.Status, res.ExitCode, res.Output)
+	}
+	var out []string
+	for _, m := range mock.RecordedMsgs[2] {
+		if m.Role == "tool" {
+			out = append(out, m.Content)
+		}
+	}
+	all := strings.Join(out, "\n---\n")
+	t.Logf("tool results:\n%s", all)
+	if !strings.Contains(all, "first call set x") || !strings.Contains(all, "x = 42") {
+		t.Fatalf("state did not persist across run_script calls:\n%s", all)
+	}
+	if strings.Contains(all, "123-45-6789") || !strings.Contains(all, "[pyexec: PHI redacted 1]") {
+		t.Fatalf("PHI not redacted in the tool result:\n%s", all)
+	}
+}

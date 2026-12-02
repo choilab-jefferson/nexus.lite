@@ -1,0 +1,30 @@
+{
+  "dist_name": "nexus-lite",
+  "source_name": "nexus.lite",
+  "bundle_name": "nexus-lite",
+  "tag_prefix": "v",
+  "version_source": "pyproject",
+  "allowlist": [
+    "nexus_lite/", "tests/", "examples/", "notebooks/", "skills/nexus-colab/", "skills/nexus-agent-team/", "skills/nexus-detached-jobs/", "skills/nexus-session-handoff/",
+    "docs/specs/", "docs/artifact-primitives.md", "docs/pyexec.md",
+    ".github/workflows/ci.yml", ".github/workflows/publish.yml", ".github/ISSUE_TEMPLATE/", ".github/pull_request_template.md",
+    ".devcontainer/", "README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "CITATION.cff",
+    "pyproject.toml", "pytest.ini", ".gitignore", "LICENSE"
+  ],
+  "deny": ["nexus_lite/glab_stamp.py", "tests/test_glab_stamp.py", "docs/glab-identity-stamp.md", "scripts/nexus-lite-glab", "skills/nexus-bus-adaptive-watch/", "nexus_lite_private/", "tests_private/"],
+  "extra_leak_patterns": [
+    ["internal-mr-ref", "nexus\\.(lite|code|loom|wiki)!\\d+"],
+    ["internal-project-ref", "\\b[A-Za-z][\\w.-]*/[A-Za-z][\\w.-]*[#!]\\d+"],
+    ["internal-xrun-ref", "xrun #\\d+|#(1151|570|1093|578|690)\\b"],
+    ["private-hub", "oc\\.qradiomics|oc-hub"],
+    ["internal-tools", "tools/ikb|\\bikb (cas|search|rag|create)|\\bIKB\\b|loom_runner|nonpty_channels|nexus-bus-adaptive-watch"],
+    ["uuid-in-fixture", "(?<!outputId\\\": \\\")[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{2}\\u2026|scratchpad/rec"],
+    ["account-or-uid", "\\buser01\\b|claude-1007|codex-daemon-1007|Nexus \\u00b7"],
+    ["agent-scratch", "/tmp/claude|/data/user01|gitRepos/nexus|\\.gemini/"]
+  ],
+  "public_author_name": "Wookjin Choi",
+  "public_author_email": "wookjin.choi@jefferson.edu",
+  "license": "MIT",
+  "strip_notebook_outputs": "if-flagged",
+  "github_url": "git@github.com:choilab-jefferson/nexus.lite.git"
+}

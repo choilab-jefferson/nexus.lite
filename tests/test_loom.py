@@ -198,3 +198,14 @@ def test_exec_stdin_is_devnull(fake, monkeypatch):
     monkeypatch.setattr(loom.subprocess, "run", spy)
     assert LoomAdapter().run_prompt("hi").ok
     assert seen["stdin"] is loom.subprocess.DEVNULL
+
+
+def test_loom_env_passes_wakeup_socket_dir(monkeypatch):
+    """loom must compute the same wake-up run dir as lite (file-bus spec impl. note 6)."""
+    from nexus_lite.loom import loom_env
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    monkeypatch.setenv("NEXUS_BUS_RUN_DIR", "/tmp/x")
+    monkeypatch.setenv("SOME_SECRET", "no")
+    env = loom_env()
+    assert env["XDG_RUNTIME_DIR"] == "/run/user/1000" and env["NEXUS_BUS_RUN_DIR"] == "/tmp/x"
+    assert "SOME_SECRET" not in env

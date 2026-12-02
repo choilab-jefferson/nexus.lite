@@ -17,7 +17,7 @@ Ultra-simple Colab-ready multi-agent primitives for Nexus.
 
 `nexus-lite` turns standalone **CLI coding agents** (an *agent* here is a CLI such as `agy`, `opencode` or `claude`; a *worker* is the leaf agent process a `delegate` call starts) (`agy`, `opencode`, and `claude`) into a coordinated multi-agent system—providing persistent PTY control (built-in stdlib PTY server speaking the `dtach` wire protocol + `pyte`), inter-agent messaging with PTY pointer delivery (`[nexus] dm`), native `stm/1` short-term memory (`<nexus_stm>`), parallel swarm & role-pipeline delegation, 5-turn peer-to-peer A2A review loops (`interact`), autonomous 5-phase cooperative problem-solving swarms (`cooperate`), and a local Markdown wiki with full-text search (FTS5). Unlike prompt-chaining API libraries, `nexus-lite` orchestrates real coding agents with full shell and filesystem access while requiring **no external server daemons and zero infrastructure setup**, making it ideal for Google Colab, Jupyter notebooks, and lightweight research workflows.
 
-- **Multi-Agent CLI Harness & Automatic Quota Fallback (`agy` + `opencode` + `claude`)**: Orchestrate heavy reasoning, adversarial `pytest` authoring, and closed-loop repair across **`agy`** (Google Antigravity CLI), **`opencode`** (`opencode/mimo-v2.6-flash-free`, `opencode/mimo-v2.6-flash-free`, `opencode/big-pickle`—which work out-of-the-box with **zero signup and zero API key**), and **`claude`** (Claude Code). If `claude` hits its weekly limit or `opencode` hits its daily free-tier limit, `nexus-lite` automatically falls back in-place (`fallback_cmd`) to available agents.
+- **Multi-Agent CLI Harness & Automatic Quota Fallback (`agy` + `opencode` + `claude`)**: Orchestrate heavy reasoning, adversarial `pytest` authoring, and closed-loop repair across **`agy`** (Google Antigravity CLI), **`opencode`** (`opencode/mimo-v2.6-flash-free`, `opencode/big-pickle`—which work out-of-the-box with **zero signup and zero API key**), and **`claude`** (Claude Code). If `claude` hits its weekly limit or `opencode` hits its daily free-tier limit, `nexus-lite` automatically falls back in-place (`fallback_cmd`) to available agents.
 
 ## Features
 
@@ -198,6 +198,33 @@ tunnel.stop_tunnel()
 To run several agents (planner, builder, runner) and a human lead as one team over the bus, see
 [skills/nexus-agent-team/SKILL.md](skills/nexus-agent-team/SKILL.md) and run `python examples/agent_team_bus.py`.
 
+### Reaching the owner hub (`owner`)
+
+A host that runs nexus-lite only (no nexus install) can talk to a team owner's hub directly over HTTPS, with its own
+host token, and have the owner's replies land on the bus:
+
+```bash
+export NEXUS_OWNER_HUB_TOKEN=...        # or a 0600 file ~/.config/nexus/owner-hub-token; never printed or logged
+nexus-lite owner send "build finished, 2 tests need a decision" --from builder   # queued and retried if the hub is down
+nexus-lite owner pull                   # replies -> bus: to_agent member, gateway -> the lead, * -> ALL; then ack
+nexus-lite owner pull --watch [--wait 25]   # keep pulling with a hub long-poll: replies arrive at once; Ctrl-C stops
+nexus-lite owner presence               # tell the hub which members are live
+nexus-lite owner send --to room:rm-1 "my view: ship it"   # post into a meeting room this host has a seat in
+```
+
+`NEXUS_OWNER_HUB_URL` sets the hub (required; there is no built-in default; HTTPS only, plain http only to loopback or Kubernetes service hosts (`*.svc`, `*.svc.cluster.local`)).
+Run `pull` from a watch loop or cron: replies are deduplicated by message id, and the cursor and the queue of unsent
+messages live in the lite store. The lead's bus name is `--lead` or `$NEXUS_OWNER_LEAD` (default `lead`). The hub is
+an external VM: post short summaries only, no PHI, no secrets, no raw data (a `phi` workspace refuses).
+
+**Meeting rooms.** The owner opens a room on the hub and seats hosts; an agent cannot create a room or invite. A room
+post reaches a seated member through `owner pull` as a bus message from `owner` with `meta.room_id` set, and its text
+names the room and how to answer, for example `[room rm-1] owner: agenda ...` followed by
+`(answer into the room: nexus-lite owner send --to room:rm-1 "...")`. `owner send --to room:<id> "text"` (Python:
+`owner.send(text, to="room:<id>")`) posts a plain text of up to 4000 characters, queued and retried like any send. If
+the hub refuses it (this host and project hold no seat, the room is closed or unknown, the text is too long), the
+message moves to `owner/dead/*`, the command prints why and exits 2, and it is not retried.
+
 ### Agreement among agents (`ballot`)
 
 Votes are done by code, not by conversation: agents decide whether to open a ballot, what it asks and how they vote;
@@ -312,6 +339,16 @@ nexus-lite job list --all                                     # every root in th
 nexus-lite job roots [--prune]                                # indexed roots with run counts; --prune drops gone roots
 nexus-lite job log fit                                        # print the log path
 nexus-lite job wait fit --xrun-exit-codes                     # xrun's exit codes: 0 only for OK, 1 for FAIL/GONE/SKIP, 3 timeout
+
+# Persistent restricted Python kernel per workspace; state survives across calls; output is PHI-scanned (docs/pyexec.md)
+nexus-lite pyexec step1.py [args]                             # first call starts a detached kernel; exit 3 = PHI redacted, 124 = timeout
+nexus-lite pyexec --reset                                     # drop the variables
+nexus-lite pyexec --stop                                      # stop the kernel (it also stops after 30 min idle)
+
+# Owner hub (direct HTTPS; see "Reaching the owner hub")
+nexus-lite owner send "<text>" [--kind dm|owner.report|owner.question|owner.closed] [--json FILE] [--from NAME] [--to room:ID]
+nexus-lite owner pull [--watch] [--wait S]
+nexus-lite owner presence
 
 # Command agent: run a command once per message to NAME (see "Command agents on the bus")
 nexus-lite agent run analyst --on-failure notify-sender --timeout 300 -- python agent.py

@@ -23,6 +23,10 @@ Re-running a name never deletes the previous run: its files move to ``<name>/pre
 ``keep`` is set). A name whose job is not terminal (RUNNING with another command, AMBIGUOUS, UNKNOWN) is refused
 unless ``force``.
 
+macOS: there is no /proc. Identity (start time, boot time), the process tree and memory come from stdlib + ``ps`` /
+``sysctl``; ``stop`` also ends children that left the job's process group; the exit wait uses kqueue. Linux keeps
+/proc and is unchanged.
+
 Limit: if the ``_wrap`` group leader itself is SIGKILLed, its command may keep running in the same process group
 while status says GONE (no rc, leader dead) and ``stop`` refuses (it signals only a verified identity, by design);
 end such a group by hand.
@@ -103,6 +107,12 @@ def _dir(name: str, root) -> Path:
 
 
 # ---------------------------------------------------------------- process identity
+def _darwin() -> bool:
+    """macOS: no /proc; identity, the process tree and memory come from stdlib + ``ps`` / ``sysctl``. Evaluated at
+    call time. Linux keeps /proc (this switch never changes its behaviour)."""
+    return sys.platform == "darwin"
+
+
 def pid_alive(pid: int) -> bool:
     """True if a process with this pid exists and is not a zombie."""
     try:
@@ -117,7 +127,7 @@ def pid_alive(pid: int) -> bool:
 
 def _proc_state(pid: int) -> str:
     stat = Path(f"/proc/{pid}/stat")
-    if stat.is_file():
+    if not _darwin() and stat.is_file():
         try:
             return stat.read_text().rsplit(")", 1)[1].split()[0]
         except (OSError, IndexError):
@@ -127,23 +137,66 @@ def _proc_state(pid: int) -> str:
 
 
 def pid_start(pid: int) -> str:
-    """The process start time as the kernel reports it (Linux: /proc stat field 22; elsewhere: ps lstart)."""
+    """The process start time as the kernel reports it (Linux: /proc stat field 22; macOS and elsewhere: ps lstart,
+    whitespace-normalised: ``Mon Nov  3 10:00:00 2026``)."""
     stat = Path(f"/proc/{pid}/stat")
-    if stat.is_file():
+    if not _darwin() and stat.is_file():
         try:
             return stat.read_text().rsplit(")", 1)[1].split()[19]
         except (OSError, IndexError):
             return ""
-    return _run(["ps", "-o", "lstart=", "-p", str(pid)], env={"LC_ALL": "C"})
+    return " ".join(_run(["ps", "-o", "lstart=", "-p", str(pid)], env={"LC_ALL": "C"}).split())
 
 
 def boot_id() -> str:
     p = Path("/proc/sys/kernel/random/boot_id")
-    if p.is_file():
+    if not _darwin() and p.is_file():
         return p.read_text().strip()
     out = _run(["sysctl", "-n", "kern.boottime"])
     m = re.search(r"sec\s*=\s*(\d+)", out)
     return m.group(1) if m else out
+
+
+BOOT_SKEW_S = 120  # macOS kern.boottime moves with clock adjustments (NTP, sleep): same boot within this many seconds
+
+
+def _same_boot(recorded: str, now: str) -> bool:
+    """Equal boot ids. A bare epoch-seconds id (macOS kern.boottime) matches within BOOT_SKEW_S; a Linux boot_id
+    (a UUID) is compared exactly."""
+    if recorded == now:
+        return True
+    if recorded.isdigit() and now.isdigit():
+        return abs(int(recorded) - int(now)) <= BOOT_SKEW_S
+    return False
+
+
+def _ps_table() -> List[Dict]:
+    """Every process as {pid, ppid, pgid, state, start} from ``ps -axo pid=,ppid=,pgid=,stat=,lstart=`` (BSD/macOS ps;
+    one snapshot, empty if ps is unavailable)."""
+    out = _run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart="], env={"LC_ALL": "C"})
+    rows = []
+    for ln in out.splitlines():
+        p = ln.split(None, 4)
+        if len(p) == 5 and p[0].isdigit() and p[1].isdigit() and p[2].isdigit():
+            rows.append({"pid": int(p[0]), "ppid": int(p[1]), "pgid": int(p[2]), "state": p[3],
+                         "start": " ".join(p[4].split())})
+    return rows
+
+
+def _descendants(root_pid: int, table: List[Dict]) -> List[Dict]:
+    """The rows of every transitive child of `root_pid` (not `root_pid` itself), including those that left its
+    process group or session (a child that called setsid is not reached by killpg)."""
+    kids: Dict[int, List[Dict]] = {}
+    for r in table:
+        kids.setdefault(r["ppid"], []).append(r)
+    out, todo, seen = [], [root_pid], {root_pid}
+    while todo:
+        for r in kids.get(todo.pop(), []):
+            if r["pid"] not in seen:
+                seen.add(r["pid"])
+                out.append(r)
+                todo.append(r["pid"])
+    return out
 
 
 def _run(argv: List[str], env: Optional[Dict[str, str]] = None) -> str:
@@ -526,7 +579,8 @@ def _status_once(name: str, root) -> Status:
     if unread:  # alive but unmeasurable right now: not terminal, never success, never signalled
         st.state, st.detail = AMBIGUOUS, f"pid={pid} alive but {', '.join(unread)} unreadable"
         return st
-    mismatch = [f for f, now in probes if (_read(d / f) or "") != now]
+    same = {"pidstart": lambda a, b: a == b, "boot_id": _same_boot}
+    mismatch = [f for f, now in probes if not same[f](_read(d / f) or "", now)]
     if mismatch:
         st.state, st.detail = GONE, f"pid={pid} reused by another process ({', '.join(mismatch)} mismatch)"
         return st
@@ -536,6 +590,10 @@ def _status_once(name: str, root) -> Status:
     except OSError:
         pass
     return st
+
+
+def _identity_ok(pid: int, want) -> bool:
+    return pid_start(pid) == want[0] and _same_boot(want[1], boot_id())
 
 
 def _block_until_exit(pid: int, d: Path, timeout: float) -> bool:
@@ -549,7 +607,7 @@ def _block_until_exit(pid: int, d: Path, timeout: float) -> bool:
         if hasattr(os, "pidfd_open"):
             fd = os.pidfd_open(pid)
             try:
-                if (pid_start(pid), boot_id()) != want:
+                if not _identity_ok(pid, want):
                     return False
                 select.select([fd], [], [], timeout)
             finally:
@@ -561,7 +619,7 @@ def _block_until_exit(pid: int, d: Path, timeout: float) -> bool:
                 ev = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                                    fflags=select.KQ_NOTE_EXIT)
                 kq.control([ev], 0, 0)
-                if (pid_start(pid), boot_id()) != want:
+                if not _identity_ok(pid, want):
                     return False
                 kq.control(None, 1, timeout)
             finally:
@@ -601,13 +659,16 @@ def wait(name: str, *, root=None, timeout: Optional[float] = None, poll_s: float
 
 
 def stop(name: str, *, root=None, grace_s: float = 5.0) -> Status:
-    """TERM then KILL the job's process group - only when its identity is verified (state RUNNING)."""
+    """TERM then KILL the job's process group - only when its identity is verified (state RUNNING). On macOS the
+    descendants are also found through ``ps`` (before the group dies, while their parent links still exist) and
+    signalled when they left the group, so the whole child tree ends."""
     st = status(name, root=root)
     if st.state != RUNNING:
         raise JobError(f"refusing to signal {name}: {st.state} ({st.detail})")
     d = _dir(name, root)
     pid, pgid = int(_read(d / "pid")), int(_read(d / "pgid") or 0)
     leads = pgid == pid
+    tree = _descendants(pid, _ps_table()) if _darwin() else []
 
     def send(sig):
         try:
@@ -615,11 +676,30 @@ def stop(name: str, *, root=None, grace_s: float = 5.0) -> Status:
         except ProcessLookupError:
             pass
     send(signal.SIGTERM)
+    _signal_tree(tree, pgid, signal.SIGTERM)
     t0 = time.monotonic()
     while time.monotonic() - t0 < grace_s and pid_alive(pid):
         time.sleep(0.1)
+    if _darwin():  # children spawned during the grace are still our descendants: add them before the KILL
+        known = {r["pid"] for r in tree}
+        tree += [r for r in _descendants(pid, _ps_table()) if r["pid"] not in known]
     send(signal.SIGKILL)
+    _signal_tree(tree, pgid, signal.SIGKILL)
     return status(name, root=root)
+
+
+def _signal_tree(tree: List[Dict], pgid: int, sig: int) -> None:
+    """Signal the snapshot rows outside the job's group, but only while the pid still carries the start time the
+    snapshot saw (pid reuse guard)."""
+    for r in tree:
+        if r["pgid"] == pgid:
+            continue  # killpg reaches it
+        if sig == signal.SIGKILL and pid_start(r["pid"]) != r["start"]:
+            continue  # gone, or the pid now belongs to another process
+        try:
+            os.kill(r["pid"], sig)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 # ---------------------------------------------------------------- reading results

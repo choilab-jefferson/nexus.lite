@@ -222,7 +222,7 @@ def _reply(name: str, msg: dict, text: str, log: Optional[IO[str]]) -> None:
         target = _reply_target(msg)
         if target is None:
             note("target invalid (sender is not a bus target and no valid meta.reply_to)")
-        elif target == filebus.ALL:
+        elif target.upper() == filebus.ALL:  # direct check: refuse a broadcast whatever `_reply_target` normalized
             note("broadcast target refused")
         else:
             mtm.bus_send(target, text, sender=name)

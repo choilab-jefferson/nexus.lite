@@ -31,6 +31,14 @@ _UNIT_KB = {"": 1, "K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}
 SCOPE_PROPS = ("-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue")
 KILL_GRACE_S = 5.0
 _LINUX = sys.platform.startswith("linux")
+
+
+def _darwin() -> bool:
+    """macOS has no /proc and no cgroups: memory comes from ``ps -o rss=``, the cap is enforced by the watchdog.
+    Evaluated at call time. Linux behaviour never changes."""
+    return sys.platform == "darwin"
+
+
 _MEMORY_MAX_PROBE = ("import os; cg = open('/proc/self/cgroup').read().strip().split(':', 2)[2]; "
                      "print(open('/sys/fs/cgroup' + cg + '/memory.max').read().strip())")
 
@@ -43,7 +51,7 @@ def _machine_limit_kb() -> Optional[int]:
     """The container's memory limit if a cgroup sets one below the machine's memory, else the machine's memory."""
     total = None
     try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
+        for line in ([] if _darwin() else Path("/proc/meminfo").read_text().splitlines()):
             if line.startswith("MemTotal:"):
                 total = int(line.split()[1])
     except (OSError, ValueError, IndexError):
@@ -103,10 +111,14 @@ def pick_enforcer(kb: Optional[int]) -> str:
         return "scope"
     if want == "scope":
         return "none"
-    return "watchdog" if (Path("/proc/self/stat").is_file() or shutil.which("ps")) else "none"
+    return "watchdog" if (_use_proc() or shutil.which("ps")) else "none"
 
 
 # ---------------------------------------------------------------- watchdog
+def _use_proc() -> bool:
+    return not _darwin() and Path("/proc/self/stat").is_file()
+
+
 def _proc_members(pgid: int, sid: int, skip: int) -> List[int]:
     out = []
     for e in os.scandir("/proc"):
@@ -135,6 +147,30 @@ def _ps_members(pgid: int, skip: int) -> Dict[int, int]:
     return out
 
 
+def _darwin_members(pgid: int, skip: int) -> Dict[int, int]:
+    """macOS: pid -> RSS KiB of the job's process group plus every descendant of the supervisor (`skip`), so a child
+    that called setsid is still counted and killed. RSS counts shared pages once per process (no Pss on macOS), so
+    the sum can overstate a job that forks many sharing workers."""
+    try:
+        rows = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,rss="], capture_output=True, text=True,
+                              timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table = []
+    for ln in rows.splitlines():
+        p = ln.split()
+        if len(p) == 4 and all(x.isdigit() for x in p):
+            table.append(tuple(int(x) for x in p))
+    tree, grew = {skip}, True
+    while grew:
+        grew = False
+        for pid, ppid, _g, _r in table:
+            if ppid in tree and pid not in tree:
+                tree.add(pid)
+                grew = True
+    return {pid: rss for pid, _pp, g, rss in table if pid != skip and (g == pgid or pid in tree)}
+
+
 def _pid_kb(pid: int) -> int:
     for path, key in ((f"/proc/{pid}/smaps_rollup", "Pss:"), (f"/proc/{pid}/status", "VmRSS:")):
         try:
@@ -148,7 +184,10 @@ def _pid_kb(pid: int) -> int:
 
 def members_kb(pgid: int, sid: int, skip: int) -> Tuple[List[int], int]:
     """(pids, summed KiB) of the job's process group and session, except `skip` (the supervisor itself)."""
-    if Path("/proc/self/stat").is_file():
+    if _darwin():
+        rows = _darwin_members(pgid, skip)
+        return list(rows), sum(rows.values())
+    if _use_proc():
         pids = _proc_members(pgid, sid, skip)
         return pids, sum(_pid_kb(p) for p in pids)
     rows = _ps_members(pgid, skip)

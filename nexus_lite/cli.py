@@ -223,6 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ballot", help="ballot open/cast/status: agreement among agents done by code (see `nexus-lite ballot -h`)")
     sub.add_parser("ledger", help="Step ledger: step/begin/mark/commit (see `nexus-lite ledger -h`)")
     sub.add_parser("job", help="Detached jobs: start/status/wait/check/tail/stop/list (see `nexus-lite job -h`)")
+    sub.add_parser("owner", help="owner hub client: send/pull/presence over HTTPS (see `nexus-lite owner -h`)")
+    sub.add_parser("pyexec", help="Run a Python file in a persistent, restricted, PHI-scanned kernel (see `nexus-lite pyexec -h`)")
 
     # wiki
     p_wiki = sub.add_parser("wiki", help="Local markdown wiki commands")
@@ -328,6 +330,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if eff_argv and eff_argv[0] == "job":
         # detached jobs have their own argument parser (the command after `--` is passed through untouched)
         return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "pyexec":
+        # persistent restricted Python kernel: own parser (the script's arguments are passed through untouched)
+        return int(importlib.import_module(".pyexec", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "owner":
+        # owner hub client (direct HTTPS for lite-only hosts): own parser
+        return int(importlib.import_module(".owner", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "ledger":
         # step ledger: same verbs as `job ledger` (step|begin|mark|commit)
         return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv) or 0)

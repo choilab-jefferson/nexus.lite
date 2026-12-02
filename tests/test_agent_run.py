@@ -155,6 +155,24 @@ def test_a_broadcast_reply_target_is_refused_and_acked(tmp_path, via, all_):
     assert unacked() == []
 
 
+def test_an_invalid_meta_reply_to_falls_back_to_the_sender(tmp_path):
+    mtm.bus_send("worker", "ping", sender="alice", meta={"reply_to": "bad/target"})
+    assert run_once(py(tmp_path, ECHO)) == 1
+    assert [m["content"] for m in replies("alice")] == ["got:ping"]      # fell back to the sender
+    assert unacked() == []
+
+
+@pytest.mark.parametrize("raw", ["ALL", "all", "aLl"])
+def test_reply_refuses_all_even_if_target_normalization_is_bypassed(monkeypatch, raw):
+    import io
+    sent = []
+    monkeypatch.setattr(ar, "_reply_target", lambda msg: raw)          # a normalization that let ALL through
+    monkeypatch.setattr(mtm, "bus_send", lambda *a, **kw: sent.append((a, kw)))
+    log = io.StringIO()
+    ar._reply("worker", {"sender": "alice", "seq": 1, "id": "m0", "target": "worker"}, "t", log)
+    assert sent == [] and "broadcast target refused" in log.getvalue()
+
+
 def test_a_closed_log_stream_cannot_break_the_reply_step():
     import io
     log = io.StringIO()

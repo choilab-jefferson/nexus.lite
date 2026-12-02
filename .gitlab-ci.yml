@@ -1,0 +1,122 @@
+# CI for nexus/nexus.lite (nexus.lite#12). Runner tags: none.
+# Tests need pgrep and pkill (procps): installed explicitly; absence fails the job.
+# No dtach binary: PTY sessions use the stdlib server (python -m nexus_lite.pty serve).
+
+stages:
+  - test
+  - build
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  TERM: "xterm"
+  # nexus.loom ref the contract test is built against (branch, tag or sha).
+  # Pinned to loom MR !19 (schema_version contract). Switch to main/tag after !19 merges.
+  LOOM_REF: "a177aa6c"
+
+pytest:
+  stage: test
+  timeout: 20m
+  image: python:${PY}-slim
+  parallel:
+    matrix:
+      - PY: ["3.10", "3.11", "3.12"]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git procps
+    - command -v pgrep pkill
+    - python -m pip install -q -e '.[dev,demos]' pytest-timeout
+  script:
+    - python -m pytest -q --timeout=60 -p no:cacheprovider
+
+# loom adapter + multi-agent example tests: fake loom and mock provider only, so no loom
+# binary and no API keys (real-binary tests skip cleanly here).
+loom-unit:
+  stage: test
+  timeout: 10m
+  image: python:3.12-slim
+  before_script:
+    - python -m pip install -q -e '.[dev]'
+  script:
+    - python -m pytest -q -p no:cacheprovider tests/test_loom*.py
+
+# Real-binary contract test (nexus.lite#12, nexus.loom#16): build loom at $LOOM_REF
+# and run only tests/test_loom_contract.py with LOOM_BIN pointing at it.
+loom-contract:
+  stage: test
+  timeout: 15m
+  image: golang:1.23
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip python3-venv
+    - git clone -q "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/nexus/nexus.loom.git" /tmp/loom-src
+    - git -C /tmp/loom-src checkout -q "$LOOM_REF"
+    - (cd /tmp/loom-src && go build -o /tmp/loom ./cmd/loom)
+    - python3 -m venv /tmp/venv
+    - /tmp/venv/bin/pip install -q -e '.[dev]' pytest-timeout
+  script:
+    - export LOOM_BIN=/tmp/loom
+    - $LOOM_BIN capabilities --json
+    # a skip would mean LOOM_BIN was not used: fail on it
+    - '/tmp/venv/bin/python -m pytest -q --timeout=60 -p no:cacheprovider -rs tests/test_loom_contract.py > /tmp/out.txt || { cat /tmp/out.txt; exit 1; }'
+    - cat /tmp/out.txt
+    - '! grep -qi skipped /tmp/out.txt'
+
+# Released-binary contract (nexus.lite#26): install the pinned LOOM_VERSION release via
+# install_loom() (sha256-verified) and run the contract test against it. Kept alongside
+# loom-contract: that one tracks an unreleased loom ref, this one gates the release users get.
+loom-release-contract:
+  stage: test
+  timeout: 10m
+  image: python:3.12-slim
+  before_script:
+    - python -m pip install -q -e '.[dev]' pytest-timeout
+  script:
+    - export LOOM_BIN="$(python -c 'from nexus_lite import loom; print(loom.install_loom(dest="/tmp/loom"))')"
+    - $LOOM_BIN capabilities --json
+    - '$LOOM_BIN capabilities --json | grep -q "\"schema_version\": *1"'
+    - 'python -m pytest -q --timeout=60 -p no:cacheprovider -rs tests/test_loom_contract.py > /tmp/out.txt || { cat /tmp/out.txt; exit 1; }'
+    - cat /tmp/out.txt
+    - '! grep -qi skipped /tmp/out.txt'
+
+# Leak detection. Blocking: sqlite/Popen/socket leaks fixed (nexus.lite#9, #12).
+pytest-leaks:
+  stage: test
+  timeout: 20m
+  image: python:3.12-slim
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git procps
+    - command -v pgrep pkill
+    - python -m pip install -q -e '.[dev,demos]' pytest-timeout
+  script:
+    - python -m pytest -q -p no:cacheprovider -W error::ResourceWarning -W error::pytest.PytestUnraisableExceptionWarning
+
+# Public-export leak gate (nexus.lite#60): export the allowlisted tree of this commit exactly as
+# `publish_snapshot.py release` would, and fail on any internal ref/host/uuid. No tag or version needed.
+public-leak-check:
+  stage: test
+  timeout: 5m
+  image: python:3.12-slim
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+  script:
+    - python3 scripts/publish_snapshot.py export --sha "$CI_COMMIT_SHA" --dest "$CI_PROJECT_DIR/../leak-export" --config scripts/publish_snapshot.json
+    - python3 scripts/publish_snapshot.py leak-check "$CI_PROJECT_DIR/../leak-export" --config scripts/publish_snapshot.json
+
+package:
+  stage: build
+  timeout: 10m
+  image: python:3.12-slim
+  script:
+    - python -m pip install -q build
+    - python -m build
+    - python -m venv /tmp/clean
+    - /tmp/clean/bin/pip install -q dist/*.whl
+    - /tmp/clean/bin/nexus-lite --help
+    - /tmp/clean/bin/nexus-lite-demo --help
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 7 days

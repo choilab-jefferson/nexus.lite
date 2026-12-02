@@ -32,6 +32,7 @@ MIN_LOOM_VERSION = "0.1.0"
 
 _ENV_ALLOW = frozenset({
     "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR",
+    "XDG_RUNTIME_DIR", "NEXUS_BUS_RUN_DIR",  # the wake-up socket dir (file-bus spec impl. note 6) must match the parent's
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
     "OPENROUTER_API_KEY", "OLLAMA_HOST", "OPENAI_BASE_URL",
 })
