@@ -1,8 +1,11 @@
 import json
 import os
+import sys
+
+import pytest
 
 from nexus_lite import _db
-from nexus_lite.loom import LoomResult, LoomStateLoop
+from nexus_lite.loom import LoomAdapter, LoomResult, LoomStateLoop, find_loom
 
 
 class FakeAdapter:
@@ -73,8 +76,6 @@ def test_missing_context_out_keeps_last_good_context():
 
 
 def test_real_loom_two_steps_exit_zero(tmp_path):
-    import pytest
-    from nexus_lite.loom import LoomAdapter, find_loom
     if not find_loom():
         pytest.skip("no loom binary")
     codes = []
@@ -89,3 +90,67 @@ def test_real_loom_two_steps_exit_zero(tmp_path):
     recs = LoomStateLoop(ad, run_id="real", system="SYS", pack="PACK", max_steps=2, checkpoint=False).run(
         "say hi", verify=lambda r: False, provider="mock", workspace=str(tmp_path))
     assert codes == [0, 0] and len(recs) == 2
+
+
+def test_custom_next_prompt_used_and_default_kept():
+    ad = FakeAdapter(ok_at=3)
+    LoomStateLoop(ad, run_id="r", checkpoint=False,
+                  next_prompt=lambda g, vo, res: f"RETRY<{g}|{vo}|{res.status}>").run("g", verify=lambda r: True)
+    assert ad.prompts[0] == "g" and ad.prompts[1].startswith("RETRY<g|previous step 1 not verified")
+    assert "stop_class" not in ad.prompts[1]  # stop_class is None: no text for it in the default prompt
+    seen = []
+    LoomStateLoop(FakeAdapter(ok_at=2), run_id="r", checkpoint=False,
+                  next_prompt=lambda g, vo, res: seen.append(res) or "p").run("g", verify=lambda r: True)
+    assert len(seen) == 1 and seen[0].status == "task_failure" and seen[0].stdout == "out1"
+    class SC(FakeAdapter):
+        def run_prompt(self, goal, extra_args=None, **kw):
+            r = super().run_prompt(goal, extra_args, **kw)
+            r.stop_class = "task" if not r.ok else None
+            return r
+    ad = SC(ok_at=2)
+    LoomStateLoop(ad, run_id="r", checkpoint=False).run("g", verify=lambda r: True)
+    assert "stop_class=task" in ad.prompts[1]
+    ad = FakeAdapter(ok_at=2)
+    LoomStateLoop(ad, run_id="r", checkpoint=False).run("g", verify=lambda r: True)
+    assert ad.prompts[1].startswith("g\n\nprevious step 1 not verified")
+
+
+def test_retry_follows_loom_retryable_flag_not_status():
+    class A(FakeAdapter):
+        def __init__(self, retryable):
+            super().__init__(ok_at=99)
+            self.r = retryable
+
+        def run_prompt(self, goal, extra_args=None, **kw):
+            super().run_prompt(goal, extra_args, **kw)
+            return LoomResult(1, "task_failure", retryable=self.r)
+    for flag, steps in ((True, 3), (False, 1)):
+        recs = LoomStateLoop(A(flag), run_id="r", max_steps=3, checkpoint=False).run("g", verify=lambda r: True)
+        assert len(recs) == steps
+    class B(A):
+        def run_prompt(self, goal, extra_args=None, **kw):
+            FakeAdapter.run_prompt(self, goal, extra_args, **kw)
+            return LoomResult(4, "budget", retryable=True)  # any status: loom's flag wins
+    assert len(LoomStateLoop(B(True), run_id="r", max_steps=3, checkpoint=False).run("g", verify=lambda r: True)) == 3
+
+
+_INTEG = """#!{py}
+import json, os, sys
+if sys.argv[1:2] == ["capabilities"]:
+    print(json.dumps({{"exit_codes": {{"ok": 0, "task_failure": 1}}, "providers": ["mock"], "harness": "loom"}})); sys.exit(0)
+print(os.environ["LOOM_FAKE_JSON"]); sys.exit(1)
+"""
+
+
+@pytest.mark.parametrize("payload,steps", [
+    ('{"retryable": true, "stop_class": "task"}', 3),
+    ('{"retryable": false, "stop_class": "policy"}', 1),
+    ('{"stop_class": "task"}', 1),  # old loom: field missing -> no retry
+])
+def test_state_loop_with_real_adapter_follows_retryable(tmp_path, monkeypatch, payload, steps):
+    b = tmp_path / "loom"
+    b.write_text(_INTEG.format(py=sys.executable))
+    b.chmod(0o755)
+    monkeypatch.setenv("LOOM_FAKE_JSON", payload)
+    recs = LoomStateLoop(LoomAdapter(str(b)), run_id="r", max_steps=3, checkpoint=False).run("g", verify=lambda r: True)
+    assert len(recs) == steps

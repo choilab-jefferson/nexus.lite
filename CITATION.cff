@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/choilab-jefferson/nexus.lite"
 url: "https://qradiomics.com/nexus-lite/"
 license: MIT
-version: "0.5.3"
-date-released: "2026-12-01"
+version: "0.5.4"
+date-released: "2026-12-03"
 keywords:
   - multi-agent
   - ai-agents

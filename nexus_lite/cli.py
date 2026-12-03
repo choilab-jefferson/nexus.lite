@@ -219,10 +219,14 @@ def build_parser() -> argparse.ArgumentParser:
             _p.add_argument("--allow-phi", action="store_true", help="Push even when NEXUS_SENSITIVITY=phi")
 
     sub.add_parser("tasks", help="List tasks (reaps stale 'running' rows first)")
+    sub.add_parser("session", help="session new|list|show|continue|fork: named loom sessions (see `nexus-lite session -h`)")
     sub.add_parser("agent", help="agent run NAME -- COMMAND: run a command once per bus message (see `nexus-lite agent -h`)")
     sub.add_parser("ballot", help="ballot open/cast/status: agreement among agents done by code (see `nexus-lite ballot -h`)")
     sub.add_parser("ledger", help="Step ledger: step/begin/mark/commit (see `nexus-lite ledger -h`)")
+    sub.add_parser("usage", help="USD pricing + budget rollup for loom runs: prices/record/summary/budget (see `nexus-lite usage -h`)")
     sub.add_parser("job", help="Detached jobs: start/status/wait/check/tail/stop/list (see `nexus-lite job -h`)")
+    importlib.import_module(".batch", __package__).add_parser(sub)
+    sub.add_parser("sandbox", help="sandbox run [--net none|host] [--rw DIR] -- CMD: bubblewrap/sandbox-exec confinement (see `nexus-lite sandbox -h`)")
     sub.add_parser("owner", help="owner hub client: send/pull/presence over HTTPS (see `nexus-lite owner -h`)")
     sub.add_parser("pyexec", help="Run a Python file in a persistent, restricted, PHI-scanned kernel (see `nexus-lite pyexec -h`)")
 
@@ -268,8 +272,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_stm_search.add_argument("--limit", type=int, default=20, help="Max results (default: 20)")
 
     # loom (explicit released-binary install)
-    p_loom = sub.add_parser("loom", help="loom agent harness helpers")
+    p_loom = sub.add_parser("loom", help="loom agent harness: install, lead protocol (workers/send/inject/steer/followup/wait/collect)")
     loom_sub = p_loom.add_subparsers(dest="loom_subcommand", help="loom operations")
+    loom_sub.add_parser("workers", help="lead: workers start|ls|stop (see `nexus-lite loom workers -h`)")
+    for _n, _h in (("send", "lead: send one task to a worker"), ("inject", "lead: add a user message to a worker's context"),
+                   ("steer", "lead: add a user message before a worker's next model call (loom.steer)"),
+                   ("followup", "lead: queue a task as a worker's next turn (loom.followup)"),
+                   ("wait", "lead: wait until workers have no pending task (applies loom-policy.json)"),
+                   ("collect", "lead: per task result, status, usage, trace path")):
+        loom_sub.add_parser(_n, help=_h)
     p_loom_inst = loom_sub.add_parser("install", help="Download the pinned loom release binary, verify sha256, install")
     p_loom_inst.add_argument("--version", default=None, help="loom version (default: pinned LOOM_VERSION)")
     p_loom_inst.add_argument("--dest", default=None, help="Install path (default: ~/.local/bin/loom)")
@@ -327,18 +338,34 @@ def main(argv: Optional[list[str]] = None) -> int:
     if eff_argv and eff_argv[0] == "ballot":
         # agreement among agents done by code (own parser)
         return int(importlib.import_module(".ballot", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv[:2] == ["pack", "instructions"]:
+        # instruction pack (agent instruction files + @imports): own parser; `stm pack` is unchanged
+        return int(importlib.import_module(".instructions", __package__).cli_main(eff_argv[2:]) or 0)
+    if eff_argv and eff_argv[0] == "usage":
+        return int(importlib.import_module(".usage", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "job":
         # detached jobs have their own argument parser (the command after `--` is passed through untouched)
         return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "pyexec":
         # persistent restricted Python kernel: own parser (the script's arguments are passed through untouched)
         return int(importlib.import_module(".pyexec", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "sandbox":
+        return int(importlib.import_module(".sandbox", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "owner":
         # owner hub client (direct HTTPS for lite-only hosts): own parser
         return int(importlib.import_module(".owner", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "trace":
+        # loom trace viewer: own parser
+        return int(importlib.import_module(".trace_view", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "ledger":
         # step ledger: same verbs as `job ledger` (step|begin|mark|commit)
         return int(importlib.import_module(".jobs", __package__).cli_main(eff_argv) or 0)
+    if eff_argv[:1] == ["loom"] and eff_argv[1:2] and eff_argv[1] != "install" and not eff_argv[1].startswith("-"):
+        # lead protocol for loom workers (workers|send|inject|wait|collect): own parser
+        return int(importlib.import_module(".loom_lead", __package__).cli_main(eff_argv[1:]) or 0)
+    if eff_argv and eff_argv[0] == "session":
+        # named loom sessions (file registry): own parser
+        return int(importlib.import_module(".sessions", __package__).cli_main(eff_argv[1:]) or 0)
     if eff_argv and eff_argv[0] == "agent":
         # agent run has its own parser: the command after `--` is passed through untouched
         return int(importlib.import_module(".agent_run", __package__).cli_main(eff_argv[1:]) or 0)
@@ -354,6 +381,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     try:
+        if args.subcommand == "batch":
+            return importlib.import_module(".batch", __package__).handle(args)
+
         if args.subcommand == "init":
             ws = core.init(args.workspace)
             print(f"Initialized workspace at {ws}")

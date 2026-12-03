@@ -1,6 +1,0 @@
-#!/usr/bin/env python3
-"""Thin glab wrapper: stamps identity on issue/MR bodies. Uses GITLAB_TOKEN from env."""
-import sys
-from nexus_lite_private.glab_stamp import main
-
-sys.exit(main())

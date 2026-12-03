@@ -131,3 +131,14 @@ def test_unavailable_loom(tmp_path, monkeypatch):
 def test_inject_needs_content(fake, tmp_path):
     with pytest.raises(ValueError):
         LoomAdapter().serve(tmp_path / "bus", "L7").inject()
+
+
+def test_serve_passes_provider_and_model_to_env_filter(fake, tmp_path, monkeypatch):
+    from nexus_lite import loom
+    calls = []
+    real = loom.loom_env
+    monkeypatch.setattr(loom, "loom_env", lambda extra=None, sandboxed=False, egress=True, provider=None, model=None:
+                        calls.append((provider, model)) or real(extra, sandboxed, egress, provider, model))
+    with LoomAdapter().serve(tmp_path / "bus", "L9", provider="mock", model="mm"):
+        pass
+    assert calls and all(c == ("mock", "mm") for c in calls)

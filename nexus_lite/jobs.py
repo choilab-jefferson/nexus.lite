@@ -263,7 +263,8 @@ def _asserted(meta: Dict) -> bool:
 def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional[str] = None,
           env: Optional[Dict[str, str]] = None, sentinel: Optional[str] = None, assert_cmd: Optional[str] = None,
           min_size: Optional[int] = None, force: bool = False, keep: Optional[int] = None,
-          notify: Optional[str] = None, mem_max: Optional[str] = None, own_run_dir: bool = False) -> Dict:
+          notify: Optional[str] = None, mem_max: Optional[str] = None, own_run_dir: bool = False,
+          env_replace: bool = False) -> Dict:
     """Launch `cmd` detached and return at once: {"state", "detail", "dir"}; state is the verified status after the
     launch (RUNNING only with a verified pid; UNKNOWN if neither pid nor rc appeared), SKIP or "already started".
 
@@ -275,7 +276,10 @@ def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional
     reaches a terminal state (file bus spec 13.6): `data` = name, verdict, rc, run_dir, ts, supervisor, job_id.
     With `mem_max` (``64G``, ``512M``, ``80%``; no cap by default) the job is held to that memory by a cgroup scope or
     a watchdog (see ``jobs_mem``); an exceeded cap is recorded as ``memkill`` and reported as OOM. The job sees
-    ``RUN_DIR`` = its run dir unless the caller already has one (`own_run_dir` forces it; `env` wins over both)."""
+    ``RUN_DIR`` = its run dir unless the caller already has one (`own_run_dir` forces it; `env` wins over both).
+    With `env_replace` the job gets ONLY `env`, plus PATH and HOME from the caller (and RUN_DIR) instead of the
+    caller's whole environment, so secrets the caller holds do not reach it. Only env key names are recorded in
+    meta.json, never values."""
     d = _dir(name, root)
     try:
         mem_kb = jobs_mem.parse_size_kb(mem_max)
@@ -290,7 +294,7 @@ def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional
     cwd = str(Path(cwd or os.getcwd()).resolve())
     argv = cmd if isinstance(cmd, str) else [str(c) for c in cmd]
     meta = {"name": name, "cmd": argv, "cwd": cwd, "sentinel": str(Path(sentinel).resolve()) if sentinel else None,
-            "assert": assert_cmd, "min_size": min_size, "env_keys": sorted(env or {}), "created": time.time(),
+            "assert": assert_cmd, "min_size": min_size, "env_keys": sorted(env or {}), "env_replace": bool(env_replace), "created": time.time(),
             "run_id": uuid.uuid4().hex}
     if mem_kb is not None:
         enforcer = jobs_mem.pick_enforcer(mem_kb)
@@ -321,7 +325,8 @@ def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional
         return {"state": SKIP, "dir": str(d)}
     _reset(d, keep)
     _write(d / "meta.json", json.dumps(meta, indent=1))
-    job_env = {**os.environ, **(env or {})}
+    base = {k: os.environ[k] for k in _REPLACE_BASE_ENV if k in os.environ} if env_replace else os.environ
+    job_env = {**base, **(env or {})}
     if "RUN_DIR" not in (env or {}) and (own_run_dir or not job_env.get("RUN_DIR")):
         job_env["RUN_DIR"] = str(d)
     # the job's environment is the caller's plus `env`; lite finds itself through supervisor_argv, never PYTHONPATH
@@ -338,6 +343,9 @@ def start(name: str, cmd: Union[str, Sequence[str]], *, root=None, cwd: Optional
     return {"state": st.state, "detail": st.detail, "dir": str(d)}
 
 
+# env_replace keeps only these from the caller: PATH (find the command), HOME (config lookups); the launcher runs
+# `sys.executable -I` by absolute path, so it needs no PYTHONPATH; LANG/TMPDIR travel in `env` when a caller wants them
+_REPLACE_BASE_ENV = ("PATH", "HOME")
 START_WAIT_S = 10.0  # how long start() waits for the job command to be exec'd
 RUN_FILES = ("pid", "pgid", "pidstart", "boot_id", "started", "ended", "rc", "assert", "skipped", "memkill",
              "log", "meta.json", "notified", "launched")

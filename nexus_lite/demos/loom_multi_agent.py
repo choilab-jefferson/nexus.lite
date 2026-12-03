@@ -61,6 +61,8 @@ KEYS = {"anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}
 MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.8-flash"}
 AGENT_TIMEOUT = 300
 RETRY_BACKOFF = 1.0
+# demo-only: statuses are this demo's own classification (bad key / missing binary), not loom's `retryable`;
+# the library path (LoomStateLoop) follows loom's flag instead
 NO_RETRY = ("auth", "unavailable")
 NO_USAGE = "n/a (loom --json output carries no usage field)"
 

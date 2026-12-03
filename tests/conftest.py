@@ -65,3 +65,18 @@ def _close_db_connections():
     from nexus_lite import _db
 
     _db._close_all()
+
+
+@pytest.fixture(autouse=True)
+def _loom_fake_env_forwarded(monkeypatch):
+    """The fake loom binaries in the tests are driven by LOOM_FAKE_* vars; loom_env otherwise forwards only the
+    LOOM_* names the real loom reads, so let these through."""
+    try:
+        from nexus_lite import loom
+    except Exception:
+        return
+
+    class _Cfg(frozenset):
+        def __contains__(self, k):
+            return frozenset.__contains__(self, k) or str(k).startswith("LOOM_FAKE_")
+    monkeypatch.setattr(loom, "_LOOM_CONFIG", _Cfg(loom._LOOM_CONFIG))

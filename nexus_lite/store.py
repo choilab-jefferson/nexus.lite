@@ -90,6 +90,11 @@ class SqliteStore:
         with self._connect() as con:
             return con.execute("DELETE FROM store_kv WHERE key = ?;", (key,)).rowcount == 1
 
+    def delete_if(self, key: str, value: str) -> bool:
+        """Delete only while the row still holds `value` (release a claim you still own). Not in the Store protocol."""
+        with self._connect() as con:
+            return con.execute("DELETE FROM store_kv WHERE key = ? AND value = ?;", (key, value)).rowcount == 1
+
     def rows(self, prefix: str = "") -> list[tuple[str, str]]:
         with self._connect() as con:
             cur = con.execute(

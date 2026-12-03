@@ -2,6 +2,7 @@
 
 Launch in a new session/process group with stdin closed; the recorded rc is ground truth; a pid counts as the job only
 when its start time and the boot id match what the job recorded; an unmeasurable job is UNKNOWN, never finished."""
+import json
 import os
 import signal
 import sys
@@ -381,3 +382,21 @@ def test_cli_wait_for_prints_one_line_and_exit_code(tmp_path):
              r"Pipeline state: (\w+)", "--interval", "0.05", "--timeout", "10", "--", *cmd)
     assert r.returncode == 0 and len(r.stdout.strip().splitlines()) == 1 and r.stdout.startswith("WAITFOR success")
     assert _cli(tmp_path, "wait-for", "--until", "x", "--", "true").returncode == 2   # interval/timeout required
+
+
+def test_env_replace_gives_only_env_path_home_and_default_inherits(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEAD_SECRET", "s3cret")
+    monkeypatch.setenv("PYTHONPATH", "/nonexistent-x")
+    root = tmp_path / "jobs"
+    prog = "import os,json,sys; json.dump(sorted(os.environ), open(sys.argv[1], 'w'))"
+    for name, kw in (("rep", {"env_replace": True, "env": {"KEEP_ME": "1"}}), ("inh", {})):
+        out = tmp_path / f"{name}.json"
+        jobs.start(name, [sys.executable, "-c", prog, str(out)], root=root, **kw)
+        t0 = time.monotonic()
+        while not out.exists() and time.monotonic() - t0 < 20:
+            time.sleep(0.05)
+    rep, inh = (set(json.loads((tmp_path / f"{n}.json").read_text())) for n in ("rep", "inh"))
+    assert "LEAD_SECRET" not in rep and "PYTHONPATH" not in rep and {"PATH", "HOME", "KEEP_ME", "RUN_DIR"} <= rep
+    assert {"LEAD_SECRET", "PYTHONPATH"} <= inh  # every other caller still inherits os.environ
+    meta = json.loads((root / "rep" / "meta.json").read_text())
+    assert meta["env_replace"] is True and meta["env_keys"] == ["KEEP_ME"] and "s3cret" not in json.dumps(meta)

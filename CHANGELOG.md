@@ -2,6 +2,30 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.5.4
+
+### Added
+- **`nexus-lite loom workers start|ls|stop`, `loom send|inject|wait|collect`**: lead protocol for `loom serve` workers over the file bus, no daemon (spec: `docs/specs/lead-loom.md`). Workers are lite jobs; status, results, usage and trace paths are derived from the bus, job records and usage rollup. Per-class policy (caps, USD limit, retries, sealed egress) is data in `loom-policy.json`.
+- **`nexus-lite batch run|status|collect`**: run a JSONL task set N-wide (`--cmd` template with `{task}`/`{id}`/`{dir}`, `--workers`, `--slice A:B`, `--filter RE`, `--redo-existing`, optional `--notify TARGET` for a `batch.done` bus message per task). Each task is a detached job with a ledger step and a validated sentinel `DIR/<id>/result.json`, so a rerun runs only the missing tasks. `status`/`collect` print one table (status, exit code, usage); `collect` also writes `results.jsonl`.
+- **`nexus-lite usage prices|record|summary|budget`**: USD pricing for loom runs. A versioned, user-editable price table (`<workspace>/prices.json`, USD per M input/output/cache tokens; shipped defaults are placeholders that need owner review), per agent/run/day/model rollup of recorded usage in the workspace store, and `usage budget set --usd N` with `check` (exit 3 when spent) and `tokens --model M` (remaining USD as a `--max-total-tokens` value). Python: `nexus_lite.usage.check_budget()` / `max_total_tokens()`. No global cross-user ceiling (that is nexus.code).
+- **`nexus-lite sandbox run [--net none|host] [--rw DIR] [--hide DIR] -- CMD`**: OS-level confinement with bubblewrap (Linux) or `sandbox-exec` (macOS). Workspace read-write, the rest read-only, secret dirs (`~/.ssh`, `~/.gnupg`, `~/.aws`, `$NEXUS_SECRETS_DIR`, ...) hidden, network cut by default. A missing backend exits 78 with a clear error and never runs the command unsandboxed. `LoomAdapter(sandbox=True|"bwrap"|{net,rw,hide,backend})` wraps `run_task`, `run_prompt` and `serve`.
+- **`nexus-lite session new|list|show|continue|fork`**: a named loom session registry in the workspace store. `continue` resumes a session by name, `fork` starts a new one from an existing session.
+- **`nexus-lite loom` instruction pack**: a `pack` verb builds the instruction pack for a worker, and `--context-pack` / `--no-agents-md` opt in or out of it per run.
+- **`nexus-lite trace view|summary`**: a loom trace viewer that prints a run as text or writes a self-contained HTML page.
+- **Job record spec v1** (`docs/`): the on-disk job record format as a written spec.
+
+### Changed
+- `install_loom()` defaults to loom v0.6.2 (was v0.5.0); the binary is still verified against the release `checksums.txt`.
+- **`LoomStateLoop`** retries when loom marks a failure as retryable, and takes a caller-supplied `next_prompt`; `stop_class` is the last field and a no-JSON exit 2 is reported as a harness error.
+- **Lead protocol**: `loom send` claims a task with the owner token and applies the class `max_usd`; the send-claim has a TTL and retry docs were added.
+- **Lead protocol verbs `loom steer` / `loom followup`**: `nexus-lite loom steer NAME TEXT` sends `loom.steer` and `loom followup NAME TASK` sends `loom.followup` (never refused as busy). `tasks_of` counts a followup as a task row, so `wait` and `collect` track it. `followup` and a queued `send` share one admission gate (alive check, usage filing, budget check, class `max_usd`) and take the `loom:send:<name>` claim. `file_usage` rolls up every `loom.result`, including steer-started turns. Spec: `docs/specs/lead-loom.md`.
+- **`loom_env` forwards loom v0.6.1 provider keys**: loom v0.6.1 no longer falls back to a local key file, so `NEXUS_ANTHROPIC_API_KEY`, `NEXUS_OPENAI_API_KEY`, `NEXUS_GEMINI_API_KEY`, `NEXUS_GOOGLE_AGENT_API_KEY`, `TYPESAFE_API_KEY` and the GCP config vars (`NEXUS_GCP_PROJECT`, `NEXUS_GCP_LOCATION`, `NEXUS_GAP_CREDIT_CONFIG`) now reach the child. Only one provider's keys are kept, chosen as loom does: the explicit `provider` argument first, then `LOOM_PROVIDER` (applied when the argument is empty or `auto`), then `auto`, which picks the first of anthropic, gemini, openai that has a non-blank key. A `provider@model` prefix is not parsed, and `model` plays no part in the choice. ollama, mock and unknown providers get no cloud key, and `LOOM_API_KEY` is forwarded only for `openai`. A sealed worker (`egress=False`) and a `NEXUS_SENSITIVITY=phi` run forward no key.
+
+### Fixed
+- **Lead protocol follow-ups**: usage is filed before the budget check, `stop` does not kill an already started worker twice, a stale session is detected, the policy merge and worker names are corrected, and the retry send is guarded.
+- **Public CI**: a multiprocess contention test runs through a subprocess because a fork hung in CI.
+- **Interop tests for the lead protocol**: tests against the real loom binary (mock provider; skipped when loom is absent or older than v0.6.1) and a loopback Ollama stub cover a steer at a turn boundary and during a tool call, and a followup while busy and mid-turn. Fixes the `loom.steer` / `loom.followup` verbs' budget gate and claim found in review.
+
 ## v0.5.3
 
 ### Added
