@@ -150,6 +150,26 @@ def test_enforce_files_usage_once_including_interrupted(lead):
     assert len(recs) == 1 and recs[0]["run"] == tid and recs[0]["tokens"]["input"] == 7
 
 
+def test_interrupted_then_resumed_tokens_are_both_filed(lead):
+    bus, tid = _fake_worker(lead, "u2")
+    _result(bus, tid, 130, {"input_tokens": 7})
+    _result(bus, tid, 0, {"input_tokens": 5})  # the resumed turn replaces the interrupted one in the deduped view
+    for _ in range(2):
+        ll.enforce()
+    assert sorted(r["tokens"]["input"] for r in usage.records() if r["agent"] == "u2") == [5, 7]
+
+
+def test_send_is_busy_while_a_steer_is_unacked(lead, monkeypatch):
+    bus, tid = _fake_worker(lead, "sb")
+    _result(bus, tid, 0, {})
+    monkeypatch.setattr(ll, "_alive", lambda w: True)  # no process: nobody acks the steer
+    _result(bus, ll.send("sb", "x"), 0, {})  # idle: every task has its result
+    ll.steer("sb", "go")  # at a boundary this starts a turn that has no task row
+    with pytest.raises(ll.LeadError, match="busy"):
+        ll.send("sb", "y")
+    assert ll.send("sb", "y", queue=True)
+
+
 def test_result_body_from_blob(lead):
     bus, tid = _fake_worker(lead, "b1")
     _result(bus, tid, 0, {}, body="x" * 300_000)

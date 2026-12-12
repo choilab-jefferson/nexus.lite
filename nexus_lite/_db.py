@@ -12,8 +12,10 @@ import contextlib
 import contextvars
 import hashlib
 import os
+import random
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Iterator, Optional, Union
 
@@ -92,6 +94,25 @@ def mark_session(name: str, live: bool) -> None:
         pass
 
 
+def _enable_wal(con: sqlite3.Connection, timeout: float = 30.0) -> None:
+    """Put ``con``'s db in WAL mode; safe when several threads/processes open a fresh db at once.
+
+    Switching journal mode takes a lock that SQLite refuses at once with "database is locked" when another
+    connection is mid-switch (``busy_timeout`` is not consulted), so: skip the write if the db is already WAL,
+    and otherwise retry until ``timeout``.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if str(con.execute("PRAGMA journal_mode;").fetchone()[0]).lower() != "wal":
+                con.execute("PRAGMA journal_mode=WAL;")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e).lower() or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005 + random.random() * 0.02)
+
+
 def get_db() -> sqlite3.Connection:
     """Open SQLite connection configured with WAL journal mode and Row factory.
 
@@ -102,7 +123,7 @@ def get_db() -> sqlite3.Connection:
     db_p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_p), timeout=30.0)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL;")
+    _enable_wal(con)
     con.execute("PRAGMA synchronous=NORMAL;")
     return con
 
@@ -151,7 +172,7 @@ def _open_default(path: str) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL;")
+    _enable_wal(con)
     con.execute("PRAGMA synchronous=NORMAL;")
     return con
 

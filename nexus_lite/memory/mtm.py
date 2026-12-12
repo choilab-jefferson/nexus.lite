@@ -69,6 +69,12 @@ def _bus() -> filebus.Bus:
     return filebus.open_bus(get_bus_dir())
 
 
+def bus_live_names() -> set[str]:
+    """Names of the bus-live sessions (see _live_names): who receives ALL and can act on a message now."""
+    init()
+    return _live_names(_bus())
+
+
 def _live_names(bus: filebus.Bus) -> set[str]:
     """Bus-live sessions. A dtach session whose socket probes alive is live regardless of its heartbeat (no
     heartbeat needed), unless its session file says status != 'live' (bus_unregister / pty.kill). A live socket
@@ -193,7 +199,8 @@ def bus_send(
     Writes the message file `<bus>/msg/<target>/<id>.json` (atomic rename), the legacy body file
     `.nexus/inbox/<id>.md`, indexes it in the SQLite `messages` table (integer `seq`, local to this index), wakes
     local waiters, and injects '[nexus] <kind> <id> <path> - <summary>' into the target's PTY.
-    ALL fans out to every bus-live session (see _live_names): live dtach sockets + fresh registrations.
+    ALL fans out to every bus-live session (see _live_names): live dtach sockets + fresh registrations, except the
+    sender's own session; `bus_read(unacked=True)` never lists a target's own ALL messages.
     `data` is the structured payload of typed kinds (e.g. `job`); `summary` overrides the first-line summary.
     """
     target = _norm_target(target)
@@ -241,8 +248,8 @@ timestamp: {ts}
 
     live_sessions = pty.list_sessions()
     if target == filebus.ALL:
-        for s in live_sessions:
-            if s["name"] in live:
+        for s in live_sessions:   # the team channel reaches everyone else; the sender already knows what it wrote
+            if s["name"] in live and s["name"] != sender:
                 _inject(s["name"], pointer)
     else:
         for s in live_sessions:
@@ -319,6 +326,7 @@ def bus_read(
             out = [
                 r for r in rows
                 if filebus.is_unacked(cursor, r["fid"])
+                and not (r["target"] == filebus.ALL and r["sender"] == target)   # one's own ALL message is not to handle
                 and (since_seq is None or r["seq"] > since_seq)
                 and (since_id is None or r["fid"] > since_id)
             ]

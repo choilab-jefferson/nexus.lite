@@ -41,7 +41,7 @@ Ultra-simple Colab-ready multi-agent primitives for Nexus.
    - Executes leaf subagents via subprocess or background PTY sessions with in-place quota/auth fallback (`fallback_cmd`).
    - Enforces recursion guards (`NEXUS_DELEGATION_DEPTH` max 2) and generates persistent artifacts in `.nexus/artifacts/<task_id>/`.
    - **5-Turn Peer-to-Peer Interaction (`demos.run_agent_interaction`)**: Direct `[nexus] dm` exchange across `agy-architect` → `code-driver` → `opencode-reviewer` → `code-driver` → `agy-architect`.
-   - **Autonomous 5-Phase Cooperative Problem Solver (`demos.run_cooperative_problem_solver`)**: Takes any arbitrary problem `--goal` and coordinates `thinker-architect` (`agy`), `algo-driver` (`opencode`), `test-engineer` (`agy`), `leaf-scout` (`opencode/big-pickle`), and `peer-verifier` through contract decomposition, parallel code + adversarial `pytest` generation, live `pytest` execution, `<nexus_stm>` closed-loop repair, and consensus sign-off.
+   - **Autonomous 5-Phase Cooperative Problem Solver (`demos.run_cooperative_problem_solver`)**: Takes any arbitrary problem `goal` (positional argument) and coordinates `thinker-architect` (`agy`), `algo-driver` (`opencode`), `test-engineer` (`agy`), `leaf-scout` (`opencode/big-pickle`), and `peer-verifier` through contract decomposition, parallel code + adversarial `pytest` generation, live `pytest` execution, `<nexus_stm>` closed-loop repair, and consensus sign-off.
 
 5. **Markdown Wiki with FTS5 (`nexus_lite.core.wiki_*`)**:
    - Plain markdown documentation in `.nexus/wiki/<slug>.md`.
@@ -387,9 +387,9 @@ nexus-lite artifacts export --json > catalog.json      # refs + every reachable 
 nexus-lite artifacts push host:/path; nexus-lite artifacts pull host:/path; nexus-lite artifacts verify host:/path   # rsync over ssh
 
 # 5-Turn Peer-to-Peer Agent Interaction (interact) & Autonomous 5-Phase Cooperative Swarm (cooperate)
-nexus-lite-demo interact --goal "Implement and peer-review a 3D NIfTI affine validator"
+nexus-lite-demo interact "Implement and peer-review a 3D NIfTI affine validator"
 nexus-lite-demo cooperate \
-  --goal "Design, implement, and adversarially test a 3D Radiomics Z-Score Harmonizer and IQR Outlier Quarantine module (scanner_harmonizer.py)" \
+  "Design, implement, and adversarially test a 3D Radiomics Z-Score Harmonizer and IQR Outlier Quarantine module (scanner_harmonizer.py)" \
   --module-name scanner_harmonizer \
   --architect-agent agy \
   --verifier-agent opencode/mimo-v2.6-flash-free

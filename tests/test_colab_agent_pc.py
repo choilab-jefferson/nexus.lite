@@ -34,6 +34,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("NEXUS_LITE_SOCK_DIR", str(socks))
     monkeypatch.setenv("NEXUS_LITE_PC_ROOT", str(roots))
     monkeypatch.delenv("NEXUS_LITE_TUNNEL_TOKEN", raising=False)
+    # Hermetic: never reach the host's real STM. An agent shell pins NEXUS_PROJECT_ID; with it set,
+    # get_stm_root() would pick ~/.local/share/nexus/stm. Pin the STM to this test's tmp dir explicitly.
+    monkeypatch.delenv("NEXUS_PROJECT_ID", raising=False)
+    monkeypatch.setenv("NEXUS_STM_DIR", str(tmp_path / "stm"))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     nl.init(ws)
     info = tunnel.start_tunnel(port=0)
@@ -133,6 +137,7 @@ def test_run_python_globals_and_world_stm(world):
     pc = _bind(world, "physicist")
     from nexus_lite.memory import stm as host_stm
 
+    assert str(host_stm.get_stm_root(world["ws"])).startswith(str(world["tmp"]))  # hermetic: the write below stays under tmp_path
     host_stm.stm_write(None, kind="decision", status="running", summary="use dose grid 2mm")
     res = pc.checkout(stm=True, bus_unread=False)
     assert res["stm_synced"]

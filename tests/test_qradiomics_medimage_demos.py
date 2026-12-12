@@ -4,6 +4,7 @@ test_qradiomics_medimage_demos.py — End-to-end tests for the practical
 including `agy` and `claude` CLI normalization and live agent execution.
 """
 
+import importlib.util
 import shutil
 
 import os as _os
@@ -21,6 +22,13 @@ from nexus_lite import pty
 from nexus_lite.colab import env as colab_env
 from nexus_lite.demos import cli as demo_cli
 from nexus_lite.demos import scenarios
+
+_DEMO_EXTRA_MODULES = ("numpy", "scipy", "pydicom", "SimpleITK")
+_MISSING_DEMO_MODULES = [m for m in _DEMO_EXTRA_MODULES if importlib.util.find_spec(m) is None]
+needs_demos_extra = pytest.mark.skipif(
+    bool(_MISSING_DEMO_MODULES),
+    reason=f"needs the [demos] extra (missing: {', '.join(_MISSING_DEMO_MODULES)})",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +61,7 @@ def test_claude_and_agy_normalization():
         assert "analyze dicom" in oneshot
 
 
+@needs_demos_extra
 def test_demo1_phantom_shape_swarm(isolated_demo_env):
     """Verify 3-worker 3D lung nodule phantom swarm (spic6, AHSN, manifest)."""
     res = scenarios.run_phantom_shape_swarm(agent="python")
@@ -73,6 +82,7 @@ def test_demo1_phantom_shape_swarm(isolated_demo_env):
     assert any(h["slug"] == "radiomics/spic6_phantoms" for h in hits)
 
 
+@needs_demos_extra
 def test_demo2_hipaa_privacy_pipeline(isolated_demo_env):
     """Verify 3-stage role pipeline (driver -> verifier -> refiner) for DICOM PHI removal."""
     res = scenarios.run_hipaa_privacy_pipeline(agent="python")
@@ -91,6 +101,7 @@ def test_demo2_hipaa_privacy_pipeline(isolated_demo_env):
     assert "CONFIRM" in wiki_doc
 
 
+@needs_demos_extra
 def test_demo3_multimodal_imaging_swarm(isolated_demo_env):
     """Verify 3-worker multimodal swarm (CT L3 body composition, CHAOS MRI steatosis, PET SUV)."""
     res = scenarios.run_multimodal_imaging_swarm(agent="python")
@@ -111,6 +122,7 @@ def test_demo3_multimodal_imaging_swarm(isolated_demo_env):
     assert pet["gtv_metabolic_response_pct"] < 0.0
 
 
+@needs_demos_extra
 def test_demo4_lung1_audit_pipeline(isolated_demo_env):
     """Verify 3-stage Lung1 data-leakage and reproducibility audit pipeline."""
     res = scenarios.run_lung1_audit_pipeline(agent="python", n_patients=60)
@@ -130,6 +142,7 @@ def test_demo4_lung1_audit_pipeline(isolated_demo_env):
     assert 0.5 < m["auc_leak_free_cv"] < 0.99
 
 
+@needs_demos_extra
 def test_cli_demo_subcommand(isolated_demo_env, capsys):
     """Verify `nexus-lite demo` CLI subcommands execute cleanly."""
     rc = demo_cli.main(["demo", "phantoms", "--agent", "python"])
@@ -179,6 +192,7 @@ def test_gemini_drive_two_way_symlink_and_overwrite(tmp_path):
     assert (drive_gemini / "new_state.json").read_text(encoding="utf-8") == "{\"active\": true}"
 
 
+@needs_demos_extra
 def test_fake_colab_environment_and_drive_mount_simulation(tmp_path, monkeypatch):
     """Simulate a full Colab session (Drive mount + ~/.gemini sync + Demo 1 execution in Drive workspace)."""
     fake_home = tmp_path / "root"
@@ -213,6 +227,7 @@ def test_fake_colab_environment_and_drive_mount_simulation(tmp_path, monkeypatch
     assert len(demo1["ahsn"]["summary"]) == 3
 
 
+@needs_demos_extra
 def test_qshape_loader_bypasses_broken_pydantic_init(isolated_demo_env, tmp_path, monkeypatch):
     """Simulate Colab's pydantic TypeError during qradiomics.__init__ import and verify Demo 1 still succeeds."""
     import importlib.util
@@ -268,6 +283,7 @@ def test_qshape_loader_bypasses_broken_pydantic_init(isolated_demo_env, tmp_path
     assert "fallback_error" not in res["ahsn"]
 
 
+@needs_demos_extra
 def test_phantom_swarm_legacy_signature_and_fallback_error(isolated_demo_env, tmp_path, monkeypatch):
     """Verify legacy make(name, size=48) without phantoms works and errors are recorded on fallback."""
     legacy_site = tmp_path / "legacy_site"

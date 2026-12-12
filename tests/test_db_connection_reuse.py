@@ -153,3 +153,67 @@ def test_close_all_closes_an_idle_connection(ws):
     with pytest.raises(Exception):
         old.execute("SELECT 1")
     assert _con() is not old
+
+
+class _FlakyCon:
+    """Stands in for a connection whose journal-mode switch is refused ``fails`` times (a concurrent first init)."""
+
+    def __init__(self, fails, mode="delete"):
+        self.fails, self.mode, self.writes = fails, mode, 0
+
+    def execute(self, sql):
+        import sqlite3
+
+        if sql.startswith("PRAGMA journal_mode;"):
+            return type("R", (), {"fetchone": lambda _s: (self.mode,)})()
+        if self.fails:
+            self.fails -= 1
+            raise sqlite3.OperationalError("database is locked")
+        self.writes += 1
+        self.mode = "wal"
+
+
+def test_enable_wal_retries_while_another_connection_switches_the_mode():
+    con = _FlakyCon(fails=3)
+    _db._enable_wal(con)
+    assert con.mode == "wal" and con.fails == 0
+
+
+def test_enable_wal_skips_the_write_when_already_wal():
+    con = _FlakyCon(fails=99, mode="wal")
+    _db._enable_wal(con)
+    assert con.writes == 0
+
+
+def test_enable_wal_gives_up_after_the_timeout_and_ignores_other_errors():
+    import sqlite3
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        _db._enable_wal(_FlakyCon(fails=10**6), timeout=0.05)
+
+    class Broken:
+        def execute(self, sql):
+            raise sqlite3.OperationalError("disk I/O error")
+
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        _db._enable_wal(Broken())
+
+
+def test_concurrent_first_init_never_fails(tmp_path, monkeypatch):
+    errs = []
+    for i in range(20):
+        monkeypatch.setenv("NEXUS_LITE_DIR", str(tmp_path / f"w{i}"))
+        _db.reset_init()
+        bar = threading.Barrier(6)
+
+        def go():
+            bar.wait()
+            try:
+                _db.init()
+            except Exception as e:  # noqa: BLE001
+                errs.append(repr(e))
+
+        ts = [threading.Thread(target=go) for _ in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    assert not errs

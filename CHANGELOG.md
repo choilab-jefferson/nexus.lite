@@ -2,6 +2,22 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.6.0
+
+### Added
+- **Ballot announce channel**: `nexus-lite ballot open --channel TARGET` (Python: `open_ballot(channel=...)`) announces the question and posts the result once on a bus target instead of a direct message per voter. The channel is recorded in the ballot, so the result goes to the same target, and `ballot status` reports it. Ballots opened before this field existed keep direct messages.
+- **Team channel `ALL` for ballots**: `NEXUS_LITE_BALLOT_CHANNEL=ALL` makes ballots announce and report on the team channel `ALL` by default, so everyone reads the question, the discussion and the result in one place. Votes are recorded the same way. Unset keeps direct messages.
+- **`NEXUS_LITE_BALLOT_LIVE_VOTERS`**: when set (and not `0`), opening a ballot is refused if a voter has no running session, so a ballot can no longer be opened for members who left the team and could never be decided. New helper `nexus_lite.memory.mtm.bus_live_names()` returns the names of the bus-live sessions.
+
+### Changed
+- **`ALL` messages are not echoed to their sender**: a message sent to `ALL` is no longer injected into the sender's own PTY, and `bus read --unacked` no longer lists a target's own `ALL` messages as unhandled.
+
+### Fixed
+- **README demo commands**: `nexus-lite-demo interact` / `cooperate` take the goal as a positional argument; the docs no longer show a non-existent `--goal` flag, and a test parses the README commands with the real CLI.
+- **Lead protocol `loom steer`**: the busy check counts an unacknowledged steer, and the usage of every result, including an interrupted turn, is filed.
+- **Job database**: the WAL journal-mode switch is retried when several processes initialise the database at the same time (`database is locked` on first use).
+- **Tests**: the demo tests that need the `[demos]` extra are skipped when its dependencies are missing; the Colab agent world fixture uses a hermetic STM directory.
+
 ## v0.5.4
 
 ### Added

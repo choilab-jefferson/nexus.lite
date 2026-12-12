@@ -244,7 +244,7 @@ def collect(names: Optional[Sequence[str]] = None, lead: str = LEAD) -> List[Dic
     in the rollup (agent = worker, run = task id), once."""
     bus = _bus()
     results = _results(_inbox(bus, lead))
-    file_usage(bus, results)
+    file_usage(bus, lead)
     rows = []
     for w in [load_worker(n) for n in names] if names else list_workers():
         alive = _alive(w)
@@ -257,17 +257,21 @@ def collect(names: Optional[Sequence[str]] = None, lead: str = LEAD) -> List[Dic
     return rows
 
 
-def file_usage(bus: filebus.Bus, results: Dict[str, Dict[str, Any]]) -> None:
+def file_usage(bus: filebus.Bus, lead: str = LEAD) -> None:
     """File each result's usage in the rollup (agent = worker, run = request id), once per result message: the
     `usage:seen:` claim is an atomic set-if-absent, so concurrent lead processes cannot double-record. Every
-    `loom.result` of a worker counts, not only task rows: a steer that reached a turn boundary starts its own turn.
-    Interrupted results count: the tokens were spent. `enforce` calls this before it reads the rollup, because
-    `loom serve` never writes it."""
+    `loom.result` counts, not the deduped view: a steer that reached a turn boundary starts its own turn, and an
+    interrupted result stays filed after the resumed turn's result replaces it (the tokens were spent). `enforce`
+    calls this before it reads the rollup, because `loom serve` never writes it."""
     workers = list_workers()
     models = {w["name"]: w.get("model") for w in workers}
     owner = {t["task"]: w["name"] for w in workers for t in tasks_of(bus, w["name"], {}, True)}
-    for req, m in results.items():
-        name, d = owner.get(req) or m.get("sender"), m["data"]  # a steer's request id is no task: its sender owns it
+    for m in _inbox(bus, lead, False):
+        if m["kind"] != "loom.result":
+            continue
+        d = m["data"]
+        req = (m.get("meta") or {}).get("corr") or d.get("request")
+        name = owner.get(req) or m.get("sender")  # a steer's request id is no task: its sender owns it
         if name in models and any(usage.tokens_of(d.get("usage")).values()):
             usage.record_once(f"usage:seen:{name}:{m.get('id') or req}", name, req, models[name], d.get("usage") or {})
 
@@ -287,7 +291,7 @@ def _admit(w: Dict[str, Any], bus: filebus.Bus, lead: str) -> None:
     name = w["name"]
     if not _alive(w):
         raise LeadError(f"worker {name} is not running: {jobs.status(w['job']).line()}")
-    file_usage(bus, _results(_inbox(bus, lead, False)))  # the rollup must be current before the budget check
+    file_usage(bus, lead)  # the rollup must be current before the budget check
     try:
         usage.check_budget()
     except usage.BudgetExhausted as e:
@@ -317,6 +321,8 @@ def send(name: str, task: str, *, queue: bool = False, origin: Optional[str] = N
     try:
         if not queue:
             busy = [t["task"] for t in tasks_of(bus, name, _results(_inbox(bus, lead, False)), True) if t["status"] == "pending"]
+            # a steer that reached a turn boundary runs a turn with no task row: unacked steer = still busy
+            busy += [i for i in bus.unacked_ids(name) if (bus.read_message(name, i) or {}).get("kind") == "loom.steer"]
             if busy:
                 raise LeadError(f"worker {name} is busy with {busy[0]} (use --queue or `loom wait {name}`)")
         if st.get(key) != tok:
@@ -398,7 +404,7 @@ def enforce(lead: str = LEAD, results: Optional[Dict[str, Dict[str, Any]]] = Non
     bus = _bus()
     acts: List[str] = []
     results = results if results is not None else _results(_inbox(bus, lead))
-    file_usage(bus, results)  # before the budget check: `loom serve` never writes the rollup
+    file_usage(bus, lead)  # before the budget check: `loom serve` never writes the rollup
     try:
         usage.check_budget()
         spent = False
