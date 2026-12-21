@@ -11,9 +11,12 @@ STM = live working state (nexus wording). Follows the Nexus System STM principle
 from __future__ import annotations
 
 import datetime as _dt
+import errno
 import hashlib
+import logging
 import os
 import secrets
+import stat as _stat
 import threading
 from contextlib import contextmanager
 
@@ -23,11 +26,13 @@ except ImportError:  # pragma: no cover
     _fcntl = None
 import time
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
-from .._db import connect, get_workspace, init
+from .._db import connect, ensure_dot_nexus_gitignore, get_workspace, init
 
 _STM_LOCK = threading.RLock()
+_PROJECT_ID_CACHE: dict[Path, str] = {}
+_LOGGED_SUBDIR_CONFLICTS: set[tuple[str, str, str, str]] = set()
 
 SCHEMA = "stm/1"
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -104,6 +109,315 @@ def node_id_for_session(session_name: str) -> str:
     return derive_id("s", "session", session_name)
 
 
+def _inspect_project_id(path: Path) -> tuple[str, Optional[str]]:
+    """Return ``('valid', pid)``, ``('invalid', None)``, or ``('missing', None)`` for ``path``."""
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except OSError:
+        return "invalid", None
+    if _stat.S_ISLNK(st.st_mode):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return "invalid", None
+    if not _stat.S_ISREG(st.st_mode):
+        return "invalid", None
+    try:
+        cand = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return "invalid", None
+    return ("valid", cand) if is_valid_id(cand, "p") else ("invalid", None)
+
+
+def _read_valid_project_id(path: Path) -> Optional[str]:
+    st, cand = _inspect_project_id(path)
+    return cand if st == "valid" else None
+
+
+def _read_commondir_file(git_dir: Path) -> Optional[Path]:
+    """Resolve `<git_dir>/commondir` when present and non-empty."""
+    commondir_file = git_dir / "commondir"
+    if not commondir_file.is_file():
+        return None
+    try:
+        cd_raw = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not cd_raw:
+        return None
+    cd_line = cd_raw.splitlines()[0].strip()
+    return (Path(cd_line) if Path(cd_line).is_absolute() else (git_dir / cd_line)).resolve()
+
+
+def _read_core_worktree(common_dir: Path) -> Optional[Path]:
+    """Return resolved `core.worktree` from `config.worktree` or `config` inside `common_dir`."""
+    for name in ("config.worktree", "config"):
+        cfg_path = common_dir / name
+        if not cfg_path.is_file():
+            continue
+        try:
+            lines = cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        in_core = False
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_core = line[1:-1].strip().lower() == "core"
+                continue
+            if in_core and "=" in line:
+                key, val_raw = line.split("=", 1)
+                if key.strip().lower() == "worktree":
+                    val = val_raw.strip()
+                    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                        val = val[1:-1]
+                    if val:
+                        p = Path(val)
+                        return (p if p.is_absolute() else (common_dir / p)).resolve()
+    return None
+
+
+def _resolve_git_worktree_roots(d: Path) -> Optional[tuple[Path, Path, bool]]:
+    """Return ``(primary_root, common_dir, is_linked_worktree)`` for git dir ``d``, else ``None``."""
+    dot_git = d / ".git"
+    resolved_d = d.resolve()
+    if dot_git.is_dir():
+        resolved_dot_git = dot_git.resolve()
+        common_dir = _read_commondir_file(dot_git)
+        if common_dir is not None and common_dir != resolved_dot_git and common_dir.name == ".git":
+            primary_root = common_dir.parent.resolve()
+            return (primary_root, common_dir, primary_root != resolved_d)
+        return (resolved_d, resolved_dot_git, False)
+
+    if not dot_git.is_file():
+        return None
+    try:
+        raw = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not raw.startswith("gitdir:"):
+        return None
+    gd_raw = raw.split("gitdir:", 1)[1].splitlines()[0].strip()
+    if not gd_raw:
+        return None
+    gd = (Path(gd_raw) if Path(gd_raw).is_absolute() else (resolved_d / gd_raw)).resolve()
+
+    common_dir = _read_commondir_file(gd)
+    if common_dir is None:
+        if gd.parent.name == "worktrees" and gd.parent.parent.name == ".git":
+            common_dir = gd.parent.parent.resolve()
+        else:
+            common_dir = gd
+
+    if common_dir != gd and common_dir.name == ".git":
+        primary_root = common_dir.parent.resolve()
+        return (primary_root, common_dir, primary_root != resolved_d)
+    if common_dir != gd:
+        cw = _read_core_worktree(common_dir)
+        if cw is not None:
+            return (cw, common_dir, cw != resolved_d)
+    return (resolved_d, common_dir, False)
+
+
+def _is_lite_store_dir(path: Path) -> bool:
+    """True when `path` is itself a `.nexus/` lite store dir (not a project root)."""
+    if path.name == ".nexus":
+        return True
+    try:
+        return path == get_workspace() and (path / "inbox").is_dir()
+    except OSError:
+        return False
+
+
+def _read_winner_project_id(pid_path: Path) -> Optional[str]:
+    """Read an already-created `project-id` file, tolerating a brief write window."""
+    for attempt in range(10):
+        cand = _read_valid_project_id(pid_path)
+        if cand:
+            return cand
+        if attempt < 9:
+            time.sleep(0.005)
+    return None
+
+
+def _persist_project_id_exclusive(
+    pid_path: Path,
+    pid: str,
+    *,
+    recheck: Optional[Callable[[], tuple[str, Optional[str]]]] = None,
+) -> str:
+    """Persist `pid` to `pid_path` using flock + os.link first-writer-wins; return winner on race."""
+    payload = pid + "\n"
+
+    def _write_once() -> str:
+        st, existing = recheck() if recheck is not None else _inspect_project_id(pid_path)
+        if st == "valid" and existing is not None:
+            return existing
+        if st == "invalid":
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(pid_path))
+
+        tmp = pid_path.parent / f".{pid_path.name}.tmp.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}"
+        try:
+            with open(tmp, "w", encoding="utf-8") as tf:
+                tf.write(payload)
+                tf.flush()
+                os.fsync(tf.fileno())
+            try:
+                os.link(tmp, pid_path)
+                return pid
+            except FileExistsError:
+                winner = _read_winner_project_id(pid_path)
+                if winner:
+                    return winner
+                raise
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+                if _fcntl is not None:
+                    # .project-id.lock is held; verify absence then atomically replace.
+                    if os.path.lexists(pid_path):
+                        winner = _read_winner_project_id(pid_path)
+                        if winner:
+                            return winner
+                        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(pid_path))
+                    os.replace(tmp, pid_path)
+                    return pid
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+        # _fcntl unavailable and hardlink unsupported: fall back to O_CREAT|O_EXCL.
+        try:
+            fd = os.open(str(pid_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            winner = _read_winner_project_id(pid_path)
+            if winner:
+                return winner
+            raise
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        return pid
+
+    if _fcntl is not None:
+        lock_path = pid_path.parent / ".project-id.lock"
+        with open(lock_path, "a+", encoding="utf-8") as lf:
+            _fcntl.flock(lf.fileno(), _fcntl.LOCK_EX)
+            try:
+                return _write_once()
+            finally:
+                _fcntl.flock(lf.fileno(), _fcntl.LOCK_UN)
+    return _write_once()
+
+
+def _resolve_git_repo_project_id(
+    target_ws: Path,
+    walk_dirs: list[Path],
+    git_info: tuple[Path, Path, bool],
+    *,
+    persist: bool,
+) -> str:
+    """Resolve or mint/promote a project ID for a workspace inside an enclosing git repo."""
+    primary_root, common_dir, _is_linked = git_info
+    primary_checks = (
+        primary_root / ".nexus" / "project-id",
+        common_dir / "nexus" / "project-id",
+        primary_root / ".nexus_project_id",
+    )
+
+    def _inspect_primary() -> tuple[str, Optional[str]]:
+        for cand_path in primary_checks:
+            st, cand = _inspect_project_id(cand_path)
+            if st == "valid" and cand is not None:
+                return "valid", cand
+            if st == "invalid":
+                return "invalid", None
+        return "missing", None
+
+    prim_state, primary_pid = _inspect_primary()
+    primary_invalid = prim_state == "invalid"
+
+    non_primary_candidates: list[Path] = []
+    seen_non_primary: set[Path] = set()
+    for d in walk_dirs:
+        if d == primary_root:
+            continue
+        for p in (d / ".nexus" / "project-id", d / ".nexus_project_id"):
+            if p not in seen_non_primary:
+                seen_non_primary.add(p)
+                non_primary_candidates.append(p)
+    if _is_lite_store_dir(target_ws) and target_ws != primary_root / ".nexus":
+        extra = target_ws / "project-id"
+        if extra not in seen_non_primary:
+            seen_non_primary.add(extra)
+            non_primary_candidates.append(extra)
+
+    found: list[tuple[Path, str]] = []
+    for cand_path in non_primary_candidates:
+        st, cand = _inspect_project_id(cand_path)
+        if st == "valid" and cand is not None:
+            found.append((cand_path, cand))
+
+    if primary_pid is not None:
+        for cand_path, other_pid in found:
+            if other_pid != primary_pid:
+                conflict_key = (str(primary_root), str(cand_path), other_pid, primary_pid)
+                with _STM_LOCK:
+                    already_logged = conflict_key in _LOGGED_SUBDIR_CONFLICTS
+                    if not already_logged:
+                        _LOGGED_SUBDIR_CONFLICTS.add(conflict_key)
+                if not already_logged:
+                    logging.getLogger(__name__).warning(
+                        "Ignoring non-primary project-id %s at %s (primary %s uses %s)",
+                        other_pid,
+                        cand_path,
+                        primary_root,
+                        primary_pid,
+                    )
+        return primary_pid
+
+    mint_nexus_dir = primary_root / ".nexus"
+    if primary_invalid:
+        with _STM_LOCK:
+            cached = _PROJECT_ID_CACHE.get(mint_nexus_dir)
+            if cached is None:
+                cached = mint_id("p")
+                _PROJECT_ID_CACHE[mint_nexus_dir] = cached
+            return cached
+
+    distinct_non_primary = {pid for _, pid in found}
+    if len(distinct_non_primary) == 1:
+        candidate_pid = next(iter(distinct_non_primary))
+    else:
+        with _STM_LOCK:
+            candidate_pid = _PROJECT_ID_CACHE.get(mint_nexus_dir) or mint_id("p")
+
+    if persist and primary_root.is_dir():
+        try:
+            mint_nexus_dir.mkdir(parents=True, exist_ok=True)
+            winner = _persist_project_id_exclusive(
+                mint_nexus_dir / "project-id",
+                candidate_pid,
+                recheck=_inspect_primary,
+            )
+            ensure_dot_nexus_gitignore(mint_nexus_dir)
+            with _STM_LOCK:
+                _PROJECT_ID_CACHE[mint_nexus_dir] = winner
+            return winner
+        except OSError:
+            pass
+
+    if len(distinct_non_primary) == 1:
+        return candidate_pid
+    with _STM_LOCK:
+        return _PROJECT_ID_CACHE.setdefault(mint_nexus_dir, candidate_pid)
+
+
 def resolve_project_id(
     workspace: Union[str, Path],
     *,
@@ -112,60 +426,82 @@ def resolve_project_id(
     """
     Resolve the canonical 21-char `p<20>` project ID for `workspace`:
     1. `NEXUS_PROJECT_ID` environment variable
-    2. `.git/nexus/project-id` (walking up 5 parents, including git worktree/submodule `gitdir:`)
-    3. `<workspace>/.nexus_project_id`
-    4. Deterministic `derive_id('p', resolved_workspace_path)` (persisted to `.git/nexus/project-id`
-       when `.git` directory exists in `workspace`, and `<workspace>/.nexus_project_id`).
+    2. Inside a git repo (walking from workspace or parent of `.nexus/` to repo root):
+       a. Primary root only: `<primary_root>/.nexus/project-id`, `<common_dir>/nexus/project-id`,
+          `<primary_root>/.nexus_project_id`.
+       b. If primary has none and a single distinct valid non-primary id exists on the walk,
+          promote it to `<primary_root>/.nexus/project-id` (leaving the non-primary file untouched).
+       c. Otherwise mint `mint_id('p')` at `<primary_root>/.nexus/project-id`.
+    3. Outside any git repo: walk up <=6 levels checking `.nexus/project-id` and `.nexus_project_id`,
+       else mint at `<workspace>/.nexus/project-id` (or `<workspace>/project-id` for a `.nexus/` dir).
     """
     env_pid = os.environ.get("NEXUS_PROJECT_ID", "").strip()
     if is_valid_id(env_pid, "p"):
         return env_pid
 
     target_ws = Path(workspace).resolve()
-    cur = target_ws
-    for _ in range(6):
-        dot_git = cur / ".git"
-        if dot_git.is_dir():
-            pid_file = dot_git / "nexus" / "project-id"
-            if pid_file.is_file():
-                cand = pid_file.read_text(encoding="utf-8", errors="replace").strip()
-                if is_valid_id(cand, "p"):
-                    return cand
-        elif dot_git.is_file():
-            raw = dot_git.read_text(encoding="utf-8", errors="replace").strip()
-            if raw.startswith("gitdir:"):
-                gd_raw = raw.split("gitdir:", 1)[1].strip()
-                gd = Path(gd_raw) if Path(gd_raw).is_absolute() else (cur / gd_raw).resolve()
-                for rel in (
-                    gd / "nexus" / "project-id",
-                    gd.parent / "nexus" / "project-id",
-                    gd.parent.parent / "nexus" / "project-id",
-                ):
-                    if rel.is_file():
-                        cand = rel.read_text(encoding="utf-8", errors="replace").strip()
-                        if is_valid_id(cand, "p"):
-                            return cand
-        marker = cur / ".nexus_project_id"
-        if marker.is_file():
-            cand = marker.read_text(encoding="utf-8", errors="replace").strip()
-            if is_valid_id(cand, "p"):
-                return cand
+    start_dir = target_ws.parent if _is_lite_store_dir(target_ws) else target_ws
+    walk_dirs: list[Path] = []
+    git_info: Optional[tuple[Path, Path, bool]] = None
+    cur = start_dir
+    while True:
+        walk_dirs.append(cur)
+        git_info = _resolve_git_worktree_roots(cur)
+        if git_info is not None:
+            break
         if cur.parent == cur:
             break
         cur = cur.parent
 
-    pid = derive_id("p", "project", str(target_ws))
-    if persist and target_ws.is_dir():
+    if git_info is not None:
+        return _resolve_git_repo_project_id(target_ws, walk_dirs, git_info, persist=persist)
+
+    mint_nexus_dir: Optional[Path] = None
+    blocked_by_invalid = False
+
+    # Outside git repos: walk up at most 6 directory levels, enforcing per-level precedence.
+    cur = target_ws
+    for _ in range(6):
+        if _is_lite_store_dir(cur):
+            st, cand = _inspect_project_id(cur / "project-id")
+            if st == "valid" and cand is not None:
+                return cand
+            if st == "invalid":
+                mint_nexus_dir = cur
+                blocked_by_invalid = True
+                break
+
+        for cand_path in (cur / ".nexus" / "project-id", cur / ".nexus_project_id"):
+            st, cand = _inspect_project_id(cand_path)
+            if st == "valid" and cand is not None:
+                return cand
+            if st == "invalid":
+                mint_nexus_dir = cur / ".nexus"
+                blocked_by_invalid = True
+                break
+        if blocked_by_invalid:
+            break
+
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+    if mint_nexus_dir is None:
+        mint_nexus_dir = target_ws if _is_lite_store_dir(target_ws) else (target_ws / ".nexus")
+    with _STM_LOCK:
+        pid = _PROJECT_ID_CACHE.get(mint_nexus_dir) or mint_id("p")
+    if persist and not blocked_by_invalid and target_ws.is_dir():
         try:
-            dot_git = target_ws / ".git"
-            if dot_git.is_dir():
-                git_nexus = dot_git / "nexus"
-                git_nexus.mkdir(parents=True, exist_ok=True)
-                (git_nexus / "project-id").write_text(pid + "\n", encoding="utf-8")
-            (target_ws / ".nexus_project_id").write_text(pid + "\n", encoding="utf-8")
+            mint_nexus_dir.mkdir(parents=True, exist_ok=True)
+            pid = _persist_project_id_exclusive(mint_nexus_dir / "project-id", pid)
+            ensure_dot_nexus_gitignore(mint_nexus_dir)
+            with _STM_LOCK:
+                _PROJECT_ID_CACHE[mint_nexus_dir] = pid
+            return pid
         except OSError:
             pass
-    return pid
+    with _STM_LOCK:
+        return _PROJECT_ID_CACHE.setdefault(mint_nexus_dir, pid)
 
 
 def get_stm_root(workspace: Union[str, Path]) -> Path:

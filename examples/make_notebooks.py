@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate the Colab notebooks: local-LLM swarms (T4 + A100/Pro) and the loom multi-agent build."""
-import json, pathlib
+import json, pathlib, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 HELPER = (ROOT / "ollama_agent.py").read_text()
@@ -313,6 +313,9 @@ def kernel_primitives_nb():
 nbs["kernel_primitives_colab.ipynb"] = kernel_primitives_nb()
 
 nbs["loom_multi_agent_colab.ipynb"] = loom_multi_agent_nb()
+sys.path.insert(0, str(ROOT))
+from herdr_agent_team_nb import build as herdr_agent_team_nb  # noqa: E402
+nbs["herdr_agent_team_colab.ipynb"] = herdr_agent_team_nb()
 for n, nb in nbs.items():
     (OUT / n).write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n")
     print("wrote", n)

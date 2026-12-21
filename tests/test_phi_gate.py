@@ -3,7 +3,6 @@ import sys
 import pytest
 
 from nexus_lite import core
-from nexus_lite.demos import orchestration
 from nexus_lite.phi import phi_gate_error
 
 
@@ -59,31 +58,3 @@ def test_delegate_forces_fallback_none(monkeypatch):
     res = core.delegate("bash -c 'echo quota exceeded; exit 1'", "p", fallback_cmd="claude", timeout=20)
     assert res["rc"] != 0
     assert len(ran) == 1 and "claude" not in str(ran[0]).replace("quota", "")
-
-
-def test_multi_tier_phi_no_cloud_cli(monkeypatch):
-    seen = []
-
-    class FakeProc:
-        returncode = 0
-
-        def communicate(self, input=None, timeout=None):
-            return "ok", ""
-
-    def fake_popen(cmd, *a, **kw):
-        seen.append(cmd if isinstance(cmd, str) else " ".join(cmd))
-        return FakeProc()
-
-    monkeypatch.setattr(core.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(core.shutil, "which", lambda *_: None)
-    res = orchestration.run_multi_tier_swarm("goal", phi=True)
-    assert res["phi"] is True
-    assert seen and all(c.startswith("ollama run ") for c in seen)
-    assert not any(x in c for c in seen for x in ("opencode", "claude", "agy"))
-    import os
-    assert "NEXUS_SENSITIVITY" not in os.environ  # restored
-
-
-def test_multi_tier_phi_explicit_cloud_cmd_refused():
-    with pytest.raises(PermissionError, match="PHI gate"):
-        orchestration.run_multi_tier_swarm("g", phi=True, tier0_tasks=[{"task_id": "t0", "cmd": "claude"}])

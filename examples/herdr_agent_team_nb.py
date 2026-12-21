@@ -1,0 +1,339 @@
+"""Builds notebooks/herdr_agent_team_colab.ipynb (called by make_notebooks.py).
+
+Code cells are plain Python (no ! or % magics), so they also run outside Colab.
+"""
+
+cells = []
+
+
+def md(s):
+    cells.append({"cell_type": "markdown", "metadata": {}, "source": s.strip("\n").splitlines(True)})
+
+
+def code(s):
+    cells.append({"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+                  "source": s.strip("\n").splitlines(True)})
+
+
+md("""
+# A team of coding agents on Colab: herdr + nexus-lite + loom
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/herdr_agent_team_colab.ipynb)
+
+Three small tools, one job each:
+
+| Layer | Tool | Job |
+|---|---|---|
+| Workspace | [herdr](https://herdr.dev) (Apache-2.0) | keeps agent terminals alive in a background server, knows whether each agent is working or idle, types into a pane on request |
+| Messaging | **nexus-lite** (this repo) | file bus: `bus send`, `bus read`, `bus ack`, `bus wait` |
+| Worker | [loom](https://github.com/choilab-jefferson/nexus.loom) | one bounded task per turn, no terminal; `loom serve` answers on the bus |
+
+The bus cannot type into a terminal, and an agent sitting at its prompt does not read its inbox by itself. A small
+bridge ([`examples/herdr_bus_bridge.py`](https://github.com/choilab-jefferson/nexus.lite/blob/main/examples/herdr_bus_bridge.py))
+closes the gap: when a bus target has unread messages and herdr reports its agent idle, it types one fixed line
+into that agent ("you have unread bus messages"). It never acks and never forwards message text.
+
+This notebook runs two Antigravity CLI (`agy`) agents, **builder** and **reviewer**, in herdr panes. They talk only
+over the bus: builder fixes a bug and asks reviewer for a review, reviewer answers. Colab ships `agy` pre-installed;
+if it is not signed in, the same flow runs with two small stand-in agents so every cell still works. A loom worker
+joins the same bus at the end.
+
+Who decides what the agents do (roles, review rules, when to stop) is up to you: the tools carry no policy.
+""")
+
+md("## 1. Install nexus-lite, loom and herdr")
+code(r'''
+import hashlib, os, platform, shutil, subprocess, sys, urllib.request
+from pathlib import Path
+
+IN_COLAB = "google.colab" in sys.modules or Path("/content").is_dir()
+WORK = Path(os.environ.get("AGENT_TEAM_DIR", "/content/agent-team" if IN_COLAB else "agent-team")).resolve()
+BIN = Path.home() / ".local" / "bin"
+BIN.mkdir(parents=True, exist_ok=True)
+os.environ["PATH"] = f"{BIN}{os.pathsep}{os.environ['PATH']}"
+
+def run(*args, check=True, **kw):
+    """Run a command and return its stdout (stderr is shown on failure)."""
+    r = subprocess.run(args, capture_output=True, text=True, **kw)
+    if check and r.returncode:
+        raise RuntimeError(f"{' '.join(map(str, args))} -> {r.returncode}\n{r.stderr.strip()}")
+    return r.stdout
+
+if shutil.which("nexus-lite") is None:
+    run(sys.executable, "-m", "pip", "install", "-q", "-U", "nexus-lite")
+
+from nexus_lite import loom
+if not loom.find_loom():
+    os.environ["LOOM_BIN"] = str(loom.install_loom())   # pinned release, sha256-verified
+from importlib.metadata import version
+print("nexus-lite", version("nexus-lite"))
+print("loom:", loom.probe().version)
+
+# herdr: pinned release binary, checked against the sha256 in https://herdr.dev/latest.json for this version
+HERDR_VERSION = "0.9.5"
+HERDR_SHA256 = {
+    "linux-x86_64": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
+    "linux-aarch64": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c",
+}
+if shutil.which("herdr") is None:
+    target = f"linux-{'aarch64' if platform.machine() in ('aarch64', 'arm64') else 'x86_64'}"
+    url = f"https://github.com/herdrdev/herdr/releases/download/v{HERDR_VERSION}/herdr-{target}"
+    data = urllib.request.urlopen(url, timeout=120).read()
+    assert hashlib.sha256(data).hexdigest() == HERDR_SHA256[target], "herdr sha256 mismatch"
+    (BIN / "herdr").write_bytes(data)
+    (BIN / "herdr").chmod(0o755)
+print(run("herdr", "--version").strip())
+
+# no background update or manifest checks; this notebook pins the version
+cfg = Path.home() / ".config" / "herdr" / "config.toml"
+if not cfg.exists():
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text("[update]\nversion_check = false\nmanifest_check = false\n")
+''')
+
+md("""
+## 2. Is `agy` signed in?
+
+Colab pre-installs the Antigravity CLI. If it is not signed in yet, open **Terminal** in Colab, run `agy` once and
+log in, then rerun this cell. To keep the login across sessions, mount Drive here: `nexus_lite.colab.ensure_colab`
+links `~/.gemini` to Drive without overwriting files that are already there (the same step as in
+`nexus_lite_colab_demo.ipynb`). Without `agy` the rest of the notebook uses stand-in agents.
+""")
+code(r'''
+USE_DRIVE = False   # set True to keep the agy login in Drive (MyDrive/.gemini)
+if IN_COLAB and USE_DRIVE:
+    from google.colab import drive
+    from nexus_lite import colab
+    drive.mount("/content/drive")
+    colab.ensure_colab(gemini_drive_path="/content/drive/MyDrive/.gemini")
+
+AGY_READY = False
+if shutil.which("agy"):
+    try:  # no stdin, so a login prompt cannot hang the cell; a hang or error means stand-in agents
+        r = subprocess.run(["agy", "-p", "Reply with the single word READY.", "--print-timeout", "90s"],
+                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        out = (r.stdout + r.stderr).lower()
+        AGY_READY = r.returncode == 0 and "ready" in out and not any(
+            w in out for w in ("not authenticated", "authentication required", "sign in", "login", "unauthorized"))
+    except subprocess.TimeoutExpired:
+        pass
+print("agy:", "signed in" if AGY_READY else "not available or not signed in -> stand-in agents")
+''')
+
+md("""
+## 3. Start herdr and lay out the team
+
+`herdr server` runs headless: no window is needed. Panes are real terminals inside it. In Colab you can watch them
+live: open **Terminal** and run `herdr` (detach again with the herdr prefix key, then `q`).
+""")
+code(r'''
+import json, time
+
+WORK.mkdir(parents=True, exist_ok=True)
+os.chdir(WORK)
+os.environ["NEXUS_LITE_DIR"] = str(WORK / ".nexus")     # the bus lives in .nexus/bus of this folder
+(WORK / "demo").mkdir(exist_ok=True)
+(WORK / "demo" / "slugify.py").write_text(
+    'def slugify(title):\n'
+    '    """Lower-case words joined by single hyphens: "Hello,  World!" -> "hello-world"."""\n'
+    '    return "-".join(title.lower().split(" "))\n')
+
+def herdr(*args):
+    return json.loads(run("herdr", *args))["result"]
+
+STARTED_SERVER = "running" not in run("herdr", "status", "server", check=False)
+if STARTED_SERVER:
+    log = open(WORK / "herdr-server.log", "a")
+    subprocess.Popen(["herdr", "server"], stdout=log, stderr=log, start_new_session=True)
+    for _ in range(50):
+        if "running" in run("herdr", "status", "server", check=False):
+            break
+        time.sleep(0.2)
+print(run("herdr", "status", "server").splitlines()[0])
+
+ws = herdr("workspace", "create", "--cwd", str(WORK), "--label", "agent-team", "--no-focus")
+WS_ID = ws["workspace"]["workspace_id"]
+PANES = {"builder": ws["root_pane"]["pane_id"]}
+PANES["reviewer"] = herdr("pane", "split", PANES["builder"], "--direction", "right",
+                          "--cwd", str(WORK), "--no-focus")["pane"]["pane_id"]
+for name, pane in PANES.items():
+    herdr("pane", "rename", pane, name)
+    # the panes get the same PATH and bus as this notebook
+    tools = os.pathsep.join(dict.fromkeys([str(BIN), str(Path(shutil.which("nexus-lite")).parent)]))
+    run("herdr", "pane", "run", pane, f"export PATH=\"{tools}:$PATH\" NEXUS_LITE_DIR=\"{WORK / '.nexus'}\"")
+print(PANES)
+''')
+
+md("""
+### Start the agents
+
+Each agent gets one role prompt that teaches it the three bus commands. With `agy`, `herdr agent start` names the
+agent, so the bridge can address it as `builder` or `reviewer`. `--dangerously-skip-permissions` lets `agy` run the
+bus commands without asking; use it only in a throwaway VM like this one. On first use `agy` asks whether to trust
+the folder; the cell answers yes because the notebook created that folder itself.
+""")
+code(r'''
+ROLE = {
+    "builder": "You are 'builder' on a nexus-lite message bus. When told you have unread messages: read them with "
+               "`nexus-lite bus read --target builder --unacked --full`, do the work they ask for in this folder, "
+               "send any request or answer with `nexus-lite bus send <target> \"<text>\" --sender builder --kind dm`, "
+               "then ack with `nexus-lite bus ack builder <highest seq>`. Keep messages short. Now wait.",
+    "reviewer": "You are 'reviewer' on a nexus-lite message bus. When told you have unread messages: read them with "
+                "`nexus-lite bus read --target reviewer --unacked --full`, review what they point to (do not edit files), "
+                "answer the sender with `nexus-lite bus send <sender> \"VERDICT: APPROVE|CHANGES: <one line>\" "
+                "--sender reviewer --kind dm`, then ack with `nexus-lite bus ack reviewer <highest seq>`. Now wait.",
+}
+
+STANDIN = r"""
+import os, re, subprocess, sys
+name, pane = sys.argv[1], os.environ["HERDR_PANE_ID"]
+def state(s):
+    subprocess.run(["herdr", "pane", "report-agent", pane, "--source", "notebook", "--agent", name, "--state", s])
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True).stdout
+state("idle"); print(f"{name} (stand-in) waiting", flush=True)
+for line in sys.stdin:
+    state("working")
+    out = sh("nexus-lite", "bus", "read", "--target", name, "--unacked")
+    seqs = [int(s) for s in re.findall(r"\bseq=(\d+)", out)]
+    for m in out.splitlines():
+        print("read:", m.split(" (body:")[0], flush=True)
+    if seqs:
+        sh("nexus-lite", "bus", "ack", name, str(max(seqs)))
+        sender = re.findall(r" (\S+) -> " + name, out)[-1]
+        if name == "reviewer":
+            reply = (sender, "VERDICT: APPROVE (stand-in reviewer)")
+        elif sender == "reviewer":
+            reply = ("lead", "reviewer says: " + out.split("reviewer -> builder: ")[-1].split(" (body:")[0])
+        else:
+            reply = ("reviewer", "please review demo/slugify.py")
+        sh("nexus-lite", "bus", "send", reply[0], reply[1], "--sender", name, "--kind", "dm")
+    state("idle")
+"""
+
+def agent_status(name):
+    return next((a["agent_status"] for a in herdr("agent", "list")["agents"] if a.get("name") == name), None)
+
+if AGY_READY:
+    for name, pane in PANES.items():
+        run("herdr", "agent", "start", name, "--kind", "agy", "--pane", pane, "--timeout", "120000",
+            "--", "--dangerously-skip-permissions", check=False)
+        # On first use agy asks whether to trust the folder. This notebook created the folder, so it answers yes.
+        for _ in range(60):
+            if agent_status(name) == "idle":
+                break
+            if "trust the contents of this project" in run("herdr", "pane", "read", pane, "--source", "visible"):
+                run("herdr", "pane", "send-keys", pane, "Enter")
+            time.sleep(2)
+        print(name, agent_status(name))
+        run("herdr", "agent", "prompt", name, ROLE[name], "--wait", "--timeout", "180000")
+else:
+    (WORK / "standin_agent.py").write_text(STANDIN)
+    for name, pane in PANES.items():
+        run("herdr", "pane", "run", pane, f"python3 standin_agent.py {name}")
+    time.sleep(3)
+
+for a in herdr("agent", "list")["agents"]:
+    if a["pane_id"] in PANES.values():
+        print(a["pane_id"], a.get("name") or a["agent"], a["agent_status"])
+''')
+
+md("""
+## 4. Run the bridge
+
+The bridge polls the bus every few seconds. `--grace 5` keeps the demo quick; in daily use a longer grace lets an
+agent's own `bus wait` react first.
+""")
+code(r'''
+BRIDGE = WORK / "herdr_bus_bridge.py"
+if not BRIDGE.exists():
+    src = os.environ.get("HERDR_BRIDGE_SRC",
+        "https://raw.githubusercontent.com/choilab-jefferson/nexus.lite/main/examples/herdr_bus_bridge.py")
+    BRIDGE.write_bytes(Path(src).read_bytes() if Path(src).exists() else urllib.request.urlopen(src, timeout=60).read())
+
+bridge_log = open(WORK / "bridge.log", "a")
+bridge = subprocess.Popen([sys.executable, str(BRIDGE), "--workspace", "agent-team", "--grace", "5", "--poll", "2",
+                           "--map", "builder=builder", "--map", "reviewer=reviewer"],
+                          stdout=bridge_log, stderr=subprocess.STDOUT)
+print("bridge pid", bridge.pid)
+''')
+
+md("""
+## 5. Give the team a task
+
+You (`lead`) send one message to builder and wait on your own inbox. Everything in between happens over the bus:
+builder fixes the bug and asks reviewer for a review; reviewer answers builder; builder reports back to you.
+""")
+code(r'''
+TASK = ("demo/slugify.py breaks on punctuation and repeated spaces (see its docstring). Fix it, then ask reviewer "
+        "over the bus to review demo/slugify.py. When reviewer answers, send the verdict to lead.")
+print(run("nexus-lite", "bus", "send", "builder", TASK, "--sender", "lead", "--kind", "dm").strip())
+
+r = subprocess.run(["nexus-lite", "bus", "wait", "--target", "lead", "--timeout", "600"], capture_output=True, text=True)
+print("lead inbox:" if r.returncode == 0 else f"no answer yet (exit {r.returncode})", r.stdout.strip())
+''')
+
+code(r'''
+# What happened, in order
+print(run("nexus-lite", "bus", "read", "--limit", "20"))
+print(open(WORK / "bridge.log").read())
+print(open(WORK / "demo" / "slugify.py").read())
+''')
+
+code(r'''
+# The last lines of each agent's terminal
+for name, pane in PANES.items():
+    print(f"===== {name} =====")
+    print("\n".join(l for l in run("herdr", "pane", "read", pane, "--lines", "25").splitlines() if l.strip()))
+''')
+
+md("""
+## 6. Add a loom worker on the same bus
+
+Interactive agents suit work someone watches. For unattended work, a loom worker answers on the same bus with no
+terminal at all. Here it uses Gemini when a `GEMINI_API_KEY` Colab secret exists, else the offline `mock` provider.
+""")
+code(r'''
+from nexus_lite.loom import LoomAdapter
+
+provider = "mock"
+if IN_COLAB:
+    try:
+        from google.colab import userdata
+        os.environ["GEMINI_API_KEY"] = userdata.get("GEMINI_API_KEY")
+        provider = "gemini"
+    except Exception:
+        pass
+
+bus_dir = run("nexus-lite", "bus", "where").strip()
+with LoomAdapter().serve(bus_dir, "worker1", provider=provider, workspace=str(WORK / "demo"),
+                         max_turns=3, idle_timeout=300) as w:
+    t = w.task("Read slugify.py and add three doctest examples to its docstring.",
+               constraints={"max_turns": 6}, timeout=300)
+    print(t.status, t.exit_code, (t.body or "")[:300])
+    w.stop("done")
+''')
+
+md("## 7. Clean up")
+code(r'''
+bridge.terminate()
+run("herdr", "workspace", "close", WS_ID, check=False)
+if STARTED_SERVER:
+    run("herdr", "server", "stop", check=False)
+print("done; the bus history stays in", WORK / ".nexus")
+''')
+
+md("""
+## Where to go next
+
+- Keep the bridge running under systemd or launchd on your own machine; the same three commands work there.
+- Swap `agy` for any agent herdr recognizes (`claude`, `codex`, `gemini`, `opencode`, ...): only `--kind` changes.
+- Write your own policy on top: who reviews whom, when to merge, when to stop.
+""")
+
+
+
+def build():
+    return {"cells": cells, "metadata": {"language_info": {"name": "python"}, "colab": {"provenance": []},
+                                         "kernelspec": {"name": "python3", "display_name": "Python 3"}},
+            "nbformat": 4, "nbformat_minor": 5}

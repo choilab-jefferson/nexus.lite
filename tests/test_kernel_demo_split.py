@@ -74,7 +74,7 @@ def test_removed_core_reexports_and_shims_are_gone():
 
 
 def test_cli_surfaces_split():
-    moved = ("demo", "multi-tier", "interact", "cooperate", "dashboard")
+    moved = ("demo", "interact", "cooperate", "dashboard")
     kernel = _py("from nexus_lite import cli; cli.main(['--help'])")
     demo = _py("from nexus_lite.demos import cli; cli.main(['--help'])")
     for name in moved:

@@ -211,7 +211,7 @@ def test_minor_bump_and_unknown_keys_are_accepted_by_go(serve, tmp_path):
     assert serve().task("hello", timeout=T).ok
 
 
-# ---- loom.steer / loom.followup (loom >= v0.6.1) and the lead protocol on top of them -------------
+# ---- loom.steer / loom.followup (loom >= v0.6.1) -------------
 # The `mock` provider answers in one model call and never blocks, so the in-turn tests below use a stdlib loopback
 # stub of the Ollama chat API (OLLAMA_HOST) that holds the first model call open and answers it with a tool call.
 _KINDS = ((_PR.capabilities or {}).get("loop_mode") or {}).get("kinds", (_PR.capabilities or {}).get("kinds", [])) if _PR and _PR.available else []
@@ -348,47 +348,3 @@ def test_followup_sent_mid_turn_yields_a_second_result(serve, tmp_path, ollama):
     assert "FOLLOW-MID-TURN" not in json.dumps(ollama.calls[1])  # not injected into the running turn
     assert "FOLLOW-MID-TURN" in json.dumps(ollama.calls[-1])  # it ran as the next user turn
     assert [m["meta"]["corr"] for m in _results(filebus.open_bus(tmp_path / "bus"))] == [tid, fid]
-
-
-@pytest.fixture
-def lead(tmp_path, monkeypatch):
-    from nexus_lite import loom_lead as ll
-    monkeypatch.setenv("LOOM_BIN", str(LOOM))
-    monkeypatch.setenv("NEXUS_LITE_DIR", str(tmp_path / "litews"))
-    monkeypatch.delenv("NEXUS_BUS_DIR", raising=False)
-    (tmp_path / "litews").mkdir()
-    yield ll
-    ll.cli_main(["workers", "stop", "--all", "--kill"])
-
-
-@needs_steer
-def test_lead_followup_steer_collect_and_dedupe(lead, tmp_path):
-    ll = lead
-    ll.start_worker("w1", provider="mock", workspace=tmp_path)
-    tid = ll.send("w1", "LEAD-FIRST")
-    fid = ll.followup("w1", "LEAD-SECOND")  # not refused as busy even while LEAD-FIRST is unanswered
-    assert ll.wait(["w1"], timeout=T, policy=False)
-    rows = ll.collect(["w1"])
-    assert [(r["task"], r["status"]) for r in rows] == [(tid, "ok"), (fid, "ok")]
-    assert all(r["result"] for r in rows) and rows[0]["rid"] < rows[1]["rid"]
-    # a steer has no row of its own: its turn's result is keyed by the steer id and collect ignores it
-    sid = ll.steer("w1", "LEAD-STEER")
-    bus = ll._bus()
-    end = time.monotonic() + T
-    while time.monotonic() < end and sid not in ll._results(ll._inbox(bus, ll.LEAD, False)):
-        time.sleep(0.1)
-    assert sid in ll._results(ll._inbox(bus, ll.LEAD, False))
-    assert [r["task"] for r in ll.collect(["w1"])] == [tid, fid]
-    # an extra result for the same request (re-run turn) does not replace the first
-    dup = bus.send(ll.LEAD, sender="w1", kind="loom.result", summary="dup", body="LATE-DUPLICATE",
-                   data={"request": fid, "status": "ok", "exit_code": 0}, meta={"corr": fid})
-    assert dup["id"]
-    collected = ll.collect(["w1"])
-    assert len(collected) == 2
-    again = {r["task"]: r for r in collected}
-    assert len(again) == 2 and again[fid]["result"] != "LATE-DUPLICATE" and again[fid]["rid"] == rows[1]["rid"]
-    # the worker is gone: the verbs refuse
-    ll.stop_worker("w1", grace=T)
-    for verb in (ll.steer, ll.followup):
-        with pytest.raises(ll.LeadError):
-            verb("w1", "x")

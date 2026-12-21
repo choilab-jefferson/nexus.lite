@@ -553,25 +553,6 @@ class TunnelRequestHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(200, {"status": "ok", "result": res})
                     return
 
-                if action == "multi_tier_swarm":
-                    res = _orchestration().run_multi_tier_swarm(
-                        payload["goal"],
-                        tier0_tasks=payload.get("tier0_tasks"),
-                        tier1_tasks=payload.get("tier1_tasks"),
-                        tier2_prompt=payload.get("tier2_prompt"),
-                        tier0_provider=payload.get("tier0_provider", "opencode"),
-                        tier0_model=payload.get("tier0_model", "opencode/big-pickle"),
-                        tier1_agents=payload.get("tier1_agents"),
-                        tier2_agent=payload.get("tier2_agent", "agy"),
-                        phi=bool(payload.get("phi", False)),
-                        stm=bool(payload.get("stm", False)),
-                        caller=payload.get("caller", "orchestrator"),
-                        timeout=float(payload.get("timeout", 120.0)),
-                        wiki_slug=payload.get("wiki_slug"),
-                    )
-                    self._send_json(200, {"status": "ok", "result": res})
-                    return
-
                 if action == "interact":
                     res = _orchestration().run_agent_interaction(
                         goal=payload.get("goal", "Verify medical imaging coordinate transform and HU windowing"),
@@ -1209,42 +1190,6 @@ class ColabTunnelClient:
             "initial_prompt": initial_prompt,
             "caller": caller,
             "timeout": timeout,
-        })
-        return res.get("result", res)
-
-    def run_multi_tier_swarm(
-        self,
-        goal: str,
-        *,
-        tier0_tasks: Optional[list[dict[str, Any]]] = None,
-        tier1_tasks: Optional[list[dict[str, Any]]] = None,
-        tier2_prompt: Optional[str] = None,
-        tier0_provider: str = "opencode",
-        tier0_model: str = "opencode/big-pickle",
-        tier1_agents: Optional[list[str]] = None,
-        tier2_agent: str = "agy",
-        phi: bool = False,
-        stm: bool = False,
-        caller: str = "orchestrator",
-        timeout: float = 120.0,
-        wiki_slug: Optional[str] = None,
-    ) -> dict:
-        """Execute 3-tier swarm orchestration (Tier 0 Scout -> Tier 1 OpenCode Swarm -> Tier 2 AGY Verifier) on remote host."""
-        res = self._request("POST", "/delegate", {
-            "action": "multi_tier_swarm",
-            "goal": goal,
-            "tier0_tasks": tier0_tasks,
-            "tier1_tasks": tier1_tasks,
-            "tier2_prompt": tier2_prompt,
-            "tier0_provider": tier0_provider,
-            "tier0_model": tier0_model,
-            "tier1_agents": tier1_agents,
-            "tier2_agent": tier2_agent,
-            "phi": phi,
-            "stm": stm,
-            "caller": caller,
-            "timeout": timeout,
-            "wiki_slug": wiki_slug,
         })
         return res.get("result", res)
 

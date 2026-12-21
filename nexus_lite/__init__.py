@@ -101,7 +101,7 @@ _DEPRECATED_SYMBOLS: dict[str, str] = {
         "run_all_demos", "run_hipaa_privacy_pipeline", "run_lung1_audit_pipeline",
         "run_multimodal_imaging_swarm", "run_opencode_free_demo", "run_phantom_shape_swarm")},
     **{n: "demos.orchestration" for n in (
-        "run_agent_interaction", "run_cooperative_problem_solver", "run_multi_tier_swarm")},
+        "run_agent_interaction", "run_cooperative_problem_solver")},
     **{n: "demos.viz" for n in ("dashboard", "render_dashboard_html", "watch")},
     **{n: "colab.env" for n in (
         "ColabInitResult", "detect_env", "ensure_colab", "ensure_env", "sync_dotdir_to_drive")},

@@ -1,7 +1,7 @@
 """
 nexus_lite.demos.cli — `nexus-lite-demo`: demo and orchestration scenarios.
 
-Subcommands moved out of the kernel CLI: demo, multi-tier, interact,
+Subcommands moved out of the kernel CLI: demo, interact,
 cooperate, dashboard. Depends on the kernel only; the kernel never imports this module.
 """
 
@@ -20,8 +20,8 @@ from . import orchestration, scenarios, viz
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nexus-lite-demo",
-        description="nexus-lite demos: qradiomics/medimage workflows, multi-tier swarm, A2A interaction, cooperative solver, dashboard",
-        epilog="exit codes (multi-tier, interact): 0 ok, 1 failed, 3 escalated, 124 timeout, 78 config error",
+        description="nexus-lite demos: qradiomics/medimage workflows, A2A interaction, cooperative solver, dashboard",
+        epilog="exit codes (interact): 0 ok, 1 failed, 3 escalated, 124 timeout, 78 config error",
     )
     sub = parser.add_subparsers(dest="subcommand", help="Available subcommands")
 
@@ -52,27 +52,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Agent CLI to orchestrate in swarms and role pipelines (auto, agy, opencode, claude, multi-tier, python)",
     )
     p_demo.add_argument("--work-dir", default=None, help="Custom work directory for demo artifacts")
-
-    # multi-tier
-    p_mt = sub.add_parser(
-        "multi-tier",
-        help="Run 3-Tier Swarm Orchestration (Tier-0 Scout -> Tier-1 OpenCode Swarm -> Tier-2 AGY Verifier)",
-    )
-    p_mt.add_argument("goal", help="High-level engineering or research goal")
-    p_mt.add_argument("--workspace", "-w", default=None, help="Target workspace directory")
-    p_mt.add_argument("--tier0-provider", default="opencode", help="Tier-0 scout provider (default: opencode)")
-    p_mt.add_argument("--tier0-model", default="opencode/big-pickle", help="Tier-0 scout model (default: opencode/big-pickle)")
-    p_mt.add_argument(
-        "--tier1-agent",
-        action="append",
-        default=None,
-        help="Tier-1 parallel swarm agent (repeatable, default: opencode/mimo-v2.6-flash-free + opencode/glm-5.3-flash-free)",
-    )
-    p_mt.add_argument("--tier2-agent", default="agy", help="Tier-2 verifier/synthesizer agent (default: agy)")
-    p_mt.add_argument("--phi", action="store_true", help="Enforce PHI local-only confinement (Tier-0 only)")
-    p_mt.add_argument("--stm", action="store_true", help="Opt in to <nexus_stm> short-term memory injection")
-    p_mt.add_argument("--wiki-slug", default="multi_tier/latest_report", help="Wiki slug to store final report")
-    p_mt.add_argument("--timeout", type=float, default=90.0, help="Per-tier timeout in seconds")
 
     # interact
     p_int = sub.add_parser(
@@ -130,24 +109,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             viz.dashboard(out_path=args.out, display_inline=False)
             print(f"Dashboard rendered to {out_target}")
             return 0
-
-        elif args.subcommand == "multi-tier":
-            res = orchestration.run_multi_tier_swarm(
-                args.goal,
-                workspace=args.workspace,
-                tier0_provider=args.tier0_provider,
-                tier0_model=args.tier0_model,
-                tier1_agents=args.tier1_agent,
-                tier2_agent=args.tier2_agent,
-                phi=args.phi,
-                stm=args.stm,
-                wiki_slug=args.wiki_slug,
-                timeout=args.timeout,
-            )
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-            if res.get("tier2_result"):
-                return status_exit_code(res["tier2_result"])
-            return status_exit_code(*res.get("tier0_results", []))
 
         elif args.subcommand == "interact":
             res = orchestration.run_agent_interaction(

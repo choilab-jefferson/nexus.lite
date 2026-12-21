@@ -497,28 +497,46 @@ def _mirror_session(name: str, status: str, now: float) -> None:
         pass
 
 
-def bus_register(name: str, notify: Optional[dict] = None) -> dict:
-    """Mark session `name` live (writes/refreshes `sess/<name>.json`). On a not-live -> live transition, re-emit
-    the pointer for each direct message unread by any consumer cursor in use (lowest cursor wins; no
-    cursor = everything). Already-live re-register = heartbeat only. `notify` is an optional
-    `{"unix": path, "tcp": "127.0.0.1:port"}` wake-up address advertised in the session file."""
-    filebus.check_name("name", name)
+def bus_register(
+    name: Optional[str] = None,
+    notify: Optional[dict] = None,
+    *,
+    base: Optional[str] = None,
+    pid: Optional[int] = None,
+) -> dict:
+    """Mark session `name` live (writes/refreshes `sess/<name>.json`).
+
+    When `name` is omitted (`None`), allocates a fresh monotonic ``<base>[.<n>]`` for
+    ``base or $NEXUS_AGENT or 'agent'`` on each call (callers must pass the returned
+    ``name`` on subsequent heartbeats). On a not-live -> live transition, re-emits the
+    pointer for each direct message unread by any consumer cursor in use (lowest cursor
+    wins; no cursor = everything). Already-live re-register = heartbeat only (preserving
+    the live session's `pid` when omitted). `notify` is an optional
+    ``{"unix": path, "tcp": "127.0.0.1:port"}`` wake-up address advertised in the session
+    file."""
     init()
     bus = _bus()
-    _rec, was_live = bus.register(name, notify=notify)
-    _mirror_session(name, "live", time.time())
+    if name is None:
+        raw_base = base or os.environ.get("NEXUS_AGENT") or "agent"
+        resolved_name, _ordinal = bus.allocate_session_name(raw_base)
+    else:
+        filebus.check_name("name", name)
+        resolved_name = name
+    _rec, was_live = bus.register(resolved_name, notify=notify, pid=pid)
+    _mirror_session(resolved_name, "live", time.time())
     pending: list[dict] = []
     if not was_live:
         with connect() as con:
-            _ingest(con, bus, [name])
-            cursors = list(bus.cursors(name).values())
+            _ingest(con, bus, [resolved_name])
+            cursors = list(bus.cursors(resolved_name).values())
             rows = con.execute(
-                f"SELECT {_COLS}, fid FROM messages WHERE fid IS NOT NULL AND target = ? ORDER BY fid;", (name,)
+                f"SELECT {_COLS}, fid FROM messages WHERE fid IS NOT NULL AND target = ? ORDER BY fid;",
+                (resolved_name,),
             ).fetchall()
             pending = [r for r in rows if not cursors or any(filebus.is_unacked(c, r["fid"]) for c in cursors)]
     for m in pending:
-        _inject(name, format_pointer_line(m["kind"], m["id"], m["path"], m["summary"]))
-    return {"name": name, "redelivered": [m["id"] for m in pending]}
+        _inject(resolved_name, format_pointer_line(m["kind"], m["id"], m["path"], m["summary"]))
+    return {"name": resolved_name, "redelivered": [m["id"] for m in pending]}
 
 
 def bus_unregister(name: str) -> bool:

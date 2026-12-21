@@ -419,6 +419,25 @@ def reset_init() -> None:
         _INIT_DONE.clear()
 
 
+DOT_NEXUS_GITIGNORE = "*\n!.gitignore\n!deploy\n!deploy.d/\n!deploy.d/**\n"
+
+
+def ensure_dot_nexus_gitignore(nexus_dir: Path) -> None:
+    """Create `<nexus_dir>/.gitignore` if missing, keeping `.nexus/deploy*` tracked."""
+    gi = nexus_dir / ".gitignore"
+    if gi.exists():
+        return
+    try:
+        fd = os.open(str(gi), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(DOT_NEXUS_GITIGNORE)
+    except OSError:
+        pass
+
+
 def init(
     workspace: Optional[Union[str, Path]] = None,
     root: Optional[Union[str, Path]] = None,
@@ -442,6 +461,8 @@ def init(
 
     for d in (ws, ws / "inbox", ws / "artifacts", ws / "wiki"):
         mkdir_private(d)  # workspace holds prompts, outputs and messages: owner-only (0700)
+    if ws.name == ".nexus":
+        ensure_dot_nexus_gitignore(ws)
     try:
         from .memory import stm as _stm  # lazy: keeps _db import-free of the tiers
 

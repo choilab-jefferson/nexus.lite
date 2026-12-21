@@ -2,6 +2,17 @@
 
 Release notes for nexus-lite. Each GitHub Release uses its version section.
 
+## v0.7.0
+
+### Added
+- **Colab notebook `herdr_agent_team_colab.ipynb`**: two Antigravity CLI (`agy`) agents run in [herdr](https://herdr.dev) panes and talk only over the file bus; a loom worker joins the same bus. Runs with stand-in agents when `agy` is not signed in.
+- **`examples/herdr_bus_bridge.py`**: wakes an idle herdr agent when its bus target has unread messages. It reads the bus without acking and types one fixed line into the agent; it never forwards message text.
+
+### Removed
+- **`nexus_lite.tracking`** (optional MLflow adapter) and the `mlflow` extra: no remaining caller in notebooks, examples, skills or downstream users.
+- **`nexus_lite.loom_lead`** (`nexus-lite loom workers|send|inject|steer|followup|wait|collect`, `docs/specs/lead-loom.md`): no remaining caller in notebooks, examples, skills or downstream users; the loom adapter, `loom serve` file-bus contract and `loom install` stay.
+- **`run_multi_tier_swarm`** (`nexus-lite-demo multi-tier`, the tunnel `multi_tier_swarm` action and `ColabTunnelClient.run_multi_tier_swarm`): no remaining caller in notebooks, examples, skills or downstream users. `demo --agent multi-tier`, A2A `interact`, `cooperate` and the dashboard stay.
+
 ## v0.6.0
 
 ### Added

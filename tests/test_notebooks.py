@@ -67,3 +67,15 @@ def test_loom_state_loop_notebook_cells_run(tmp_path):
                        env={**__import__("os").environ, "PYTHONPATH": str(ROOT)})
     assert r.returncode == 0, r.stderr[-2000:]
     assert "schema_version=loom.context.v1" in r.stdout and "step 3:" in r.stdout
+
+
+def test_herdr_agent_team_notebook_cells_compile_and_bridge_runs():
+    nb = json.loads((NB_DIR / "herdr_agent_team_colab.ipynb").read_text())
+    for cell in nb["cells"]:
+        if cell["cell_type"] == "code":
+            src = "".join(cell["source"])
+            assert not any(line.lstrip().startswith(("!", "%")) for line in src.splitlines()), "no shell magics"
+            compile(src, "cell", "exec")
+    r = subprocess.run([sys.executable, str(ROOT / "examples" / "herdr_bus_bridge.py"), "--help"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "--map" in r.stdout

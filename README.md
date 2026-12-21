@@ -12,6 +12,7 @@
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/local_llm_swarm_colab_t4.ipynb) | Free-tier T4 GPU local-LLM swarm (`gemma4:12b` via Ollama, no API keys) |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/local_llm_swarm_colab_a100_pro.ipynb) | Colab Pro A100 heterogeneous local-LLM swarm (`qwen3.8:27b` + `gemma4:12b`) |
 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/local_llm_swarm_colab_tiny.ipynb) | CPU / T4 tiny-model 6-agent swarm (`lfm3:1.7b` + `gemma4:e2b`) |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choilab-jefferson/nexus.lite/blob/main/notebooks/herdr_agent_team_colab.ipynb) | Agent team in [herdr](https://herdr.dev) panes: two `agy` agents talk over the bus, a bridge wakes the idle one, a loom worker joins (stand-in agents without an `agy` login) |
 
 Ultra-simple Colab-ready multi-agent primitives for Nexus.
 
@@ -293,7 +294,7 @@ loop.start(); loop.wait(until="idle", timeout=60); loop.set_context("ctx.json");
 
 > `nxl` is a short alias for `nexus-lite` (same entry point).
 
-> Demo and orchestration subcommands (`demo`, `multi-tier`, `interact`, `cooperate`, `dashboard`) live in the separate `nexus-lite-demo` console script; `nexus-lite` is the kernel CLI only.
+> Demo and orchestration subcommands (`demo`, `interact`, `cooperate`, `dashboard`) live in the separate `nexus-lite-demo` console script; `nexus-lite` is the kernel CLI only.
 
 ```bash
 # Initialize workspace (.nexus/)

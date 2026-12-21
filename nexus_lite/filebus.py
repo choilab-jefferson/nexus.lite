@@ -12,6 +12,7 @@ This module knows nothing of SQLite; ``memory.mtm`` keeps the rebuildable lite i
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -25,6 +26,12 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple, Union
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    _fcntl = None
+
+from . import naming
 from .protocol import validate_bus_field
 
 FORMAT = "nexus.filebus"
@@ -190,6 +197,17 @@ _WRITER = _Writer()
 
 # ------------------------------------------------------------------ the bus
 _OPEN: Dict[str, "Bus"] = {}
+_ORDINAL_LOCKS_GUARD = threading.Lock()
+_ORDINAL_LOCKS: Dict[str, threading.RLock] = {}
+
+
+def _ordinal_thread_lock(root: Path) -> threading.RLock:
+    key = str(root.resolve())
+    with _ORDINAL_LOCKS_GUARD:
+        lk = _ORDINAL_LOCKS.get(key)
+        if lk is None:
+            lk = _ORDINAL_LOCKS[key] = threading.RLock()
+        return lk
 
 
 def open_bus(root: PathLike) -> "Bus":
@@ -469,6 +487,8 @@ class Bus:
         return self.root / "sess" / f"{check_name('name', name)}.json"
 
     def read_session(self, name: str) -> Optional[Dict]:
+        if not name or name[:1] in (".", "_"):
+            return None
         path = self._spath(name)
         rec = _read_json(path)
         if rec is None:
@@ -498,12 +518,88 @@ class Bus:
         except OSError:
             return out
         for n in sorted(names):
-            if n.endswith(".json") and not n.startswith("."):
+            if n.endswith(".json") and n[:1] not in (".", "_"):
                 rec = _read_json(self.root / "sess" / n)
                 if rec is not None and isinstance(rec.get("name"), str):
                     rec["live"] = self._is_live(rec, self.root / "sess" / n)
                     out.append(rec)
         return out
+
+    @contextlib.contextmanager
+    def _ordinal_lock(self, *, create: bool = True):
+        with _ordinal_thread_lock(self.root):
+            state_dir = self.root / "state"
+            if create:
+                _mkdirs(state_dir)
+            lock_path = state_dir / "_ordinals.lock"
+            if _fcntl is not None and (create or lock_path.exists()):
+                if create:
+                    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+                    lf = os.fdopen(fd, "a+", encoding="utf-8")
+                else:
+                    lf = open(lock_path, "r", encoding="utf-8")
+                try:
+                    _fcntl.flock(lf.fileno(), _fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        _fcntl.flock(lf.fileno(), _fcntl.LOCK_UN)
+                finally:
+                    lf.close()
+            else:
+                yield
+
+    def _read_ordinals(self) -> Dict[str, int]:
+        obj = _read_json(self.root / "state" / "_ordinals.json")
+        if not obj or not isinstance(obj.get("counters"), dict):
+            return {}
+        out: Dict[str, int] = {}
+        for k, v in obj["counters"].items():
+            if isinstance(k, str):
+                try:
+                    out[k] = int(v)
+                except (TypeError, ValueError):
+                    pass
+        return out
+
+    def _existing_max_ordinal(self, base: str) -> int:
+        target_base = naming.fold_base(base)
+        best = 0
+        for s in self.sessions():
+            raw_name = s.get("name")
+            if not isinstance(raw_name, str) or not raw_name:
+                continue
+            b, ord_n = naming.parse_session_name(raw_name)
+            if b == target_base and ord_n > best:
+                best = ord_n
+        return best
+
+    def allocate_session_name(self, base: str, *, machine: Optional[str] = None) -> Tuple[str, int]:
+        """Atomically allocate the next monotonic ``<base>[.<n>]`` for ``(machine, base)``."""
+        b = naming.fold_base(base)
+        m = naming.resolve_machine(machine)
+        key = f"{m}/{b}"
+        with self._ordinal_lock(create=True):
+            counters = self._read_ordinals()
+            cur = max(int(counters.get(key, 0)), self._existing_max_ordinal(b))
+            n = cur + 1
+            counters[key] = n
+            write_atomic(
+                self.root / "state" / "_ordinals.json",
+                _dump({"v": 1, "counters": counters}),
+                fsync=True,
+            )
+            return naming.format_session_name(b, n), n
+
+    def next_free_ordinal(self, base: str, *, machine: Optional[str] = None) -> int:
+        """Read-only prediction of the next free ordinal for ``(machine, base)`` (no disk mutation)."""
+        b = naming.fold_base(base)
+        m = naming.resolve_machine(machine)
+        key = f"{m}/{b}"
+        with self._ordinal_lock(create=False):
+            counters = self._read_ordinals()
+            cur = max(int(counters.get(key, 0)), self._existing_max_ordinal(b))
+            return cur + 1
 
     def register(self, name: str, *, notify: Optional[Dict] = None, agent: Optional[Dict] = None,
                  pid: Optional[int] = None, ttl_s: float = LIVE_TTL_S) -> Tuple[Dict, bool]:
@@ -511,7 +607,9 @@ class Bus:
         prev = self.read_session(name)
         was_live = bool(prev and prev["live"])
         now = time.time()
-        rec = {"v": 1, "name": name, "status": "live", "pid": pid, "host": socket.gethostname(),
+        rec = {"v": 1, "name": name, "status": "live",
+               "pid": pid if pid is not None else ((prev or {}).get("pid") if was_live else None),
+               "host": socket.gethostname(),
                "kernel": self._kernel(name), "started": (prev or {}).get("started") if was_live else now,
                "updated": now, "ttl_s": int(ttl_s),
                "notify": notify if notify is not None else (prev or {}).get("notify"),
@@ -781,9 +879,17 @@ class Waiter:
             except OSError:
                 pass
 
+    def sockets(self) -> List[socket.socket]:
+        """Bound wake-up sockets (usable in an external `select.select` loop)."""
+        return [s for s in (self._sock, self._lsock) if s is not None]
+
+    def drain(self, s: socket.socket) -> None:
+        """Drain pending wake-up hints from one socket returned by `sockets()`."""
+        self._drain(s)
+
     def wait(self, timeout: float) -> bool:
         """Sleep up to `timeout` s; True if a wake-up arrived (the payload is only a hint: always rescan)."""
-        socks = [s for s in (self._sock, self._lsock) if s is not None]
+        socks = self.sockets()
         if not socks:
             time.sleep(max(timeout, 0.0))
             return False

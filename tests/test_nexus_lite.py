@@ -1046,76 +1046,11 @@ def test_stm_and_escalation_integration(isolated_env):
     assert all(not n.get("summary") for n in stm_phi.get("recent_nodes", []))
 
 
-def test_multi_tier_swarm_orchestration(isolated_env):
-    """
-    Verify 3-Tier Swarm Orchestration (`run_multi_tier_swarm`):
-    - Tier 0 (scout) -> Tier 1 (`opencode` swarm) -> Tier 2 (`agy` verifier)
-    - Strict PHI mode (`phi=True`) confining execution to Tier 0
-    - Native `stm/1` file-backed STM nodes + LTM Wiki synthesis
-    """
+def test_agent_interaction_orchestration(isolated_env):
+    """Verify Agent-to-Agent (A2A) interaction and SVG peer-to-peer DM edges in the dashboard."""
     import shlex
 
     py = shlex.quote(sys.executable)
-    fake_t1 = [
-        {
-            "task_id": "t1-opencode-a",
-            "cmd": f"{py} -c 'print(\"TIER1_OPENCODE_A_PROPOSAL_OK\")'",
-            "prompt": "Analyze implementation option A",
-        },
-        {
-            "task_id": "t1-opencode-b",
-            "cmd": f"{py} -c 'print(\"TIER1_OPENCODE_B_PROPOSAL_OK\")'",
-            "prompt": "Analyze implementation option B",
-        },
-    ]
-    fake_t2 = f"{py} -c 'print(\"TIER2_AGY_VERIFIED_SYNTHESIS_OK\")'"
-
-    # 1. Full 3-tier pipeline with Tier-0 (mock provider) + Tier-1 Swarm + Tier-2 Verifier
-    res = orchestration.run_multi_tier_swarm(
-        "Design and verify multi-tier swarm orchestration",
-        workspace=isolated_env,
-        tier0_provider="mock",
-        stm=True,
-        tier1_tasks=fake_t1,
-        tier2_agent=fake_t2,
-        wiki_slug="swarm/test-multi-tier",
-    )
-    assert len(res["tier0_results"]) == 1
-    assert res["tier0_results"][0]["rc"] == 0
-    assert "mock task complete" in res["tier0_results"][0]["output"]
-    assert len(res["tier1_results"]) == 2
-    assert any("TIER1_OPENCODE_A_PROPOSAL_OK" in r["output"] for r in res["tier1_results"])
-    assert any("TIER1_OPENCODE_B_PROPOSAL_OK" in r["output"] for r in res["tier1_results"])
-    assert res["tier2_result"] is not None
-    assert "TIER2_AGY_VERIFIED_SYNTHESIS_OK" in res["tier2_result"]["output"]
-    assert "TIER2_AGY_VERIFIED_SYNTHESIS_OK" in res["final_output"]
-    assert res["wiki_path"] is not None
-
-    wiki_doc = nl.wiki_read("swarm/test-multi-tier")
-    assert "Tier 0 — Local Leaf Execution" in wiki_doc
-    assert "Tier 1 — Parallel Cloud Swarm" in wiki_doc
-    assert "Tier 2 — Navigator/Verifier Synthesis" in wiki_doc
-
-    # Verify STM nodes were persisted as `stm/1` files on disk
-    stm_nodes = nl.stm_list(workspace=isolated_env)
-    assert len(stm_nodes) >= 4
-
-    # 2. Strict PHI mode (`phi=True`) confines execution to Tier-0 and blocks Tier-1/Tier-2 cloud stages
-    res_phi = orchestration.run_multi_tier_swarm(
-        "Analyze confidential PHI cohort locally",
-        workspace=isolated_env,
-        phi=True,
-        tier0_provider="mock",
-        tier1_tasks=fake_t1,
-        tier2_agent=fake_t2,
-    )
-    assert len(res_phi["tier0_results"]) == 1
-    assert res_phi["tier0_results"][0]["rc"] == 0
-    assert res_phi["tier1_results"] == []
-    assert res_phi["tier2_result"] is None
-    assert res_phi["phi"] is True
-
-    # 3. Verify Agent-to-Agent (A2A) interaction and SVG peer-to-peer DM edges in dashboard
     a2a_res = orchestration.run_agent_interaction(
         "Implement sample helper in helper.py",
         target_file="helper.py",
@@ -1295,9 +1230,7 @@ def test_cli_delegate_exit_codes(capsys):
     assert "124 timeout" in " ".join(cli.build_parser().format_help().split())
 
 
-def test_cli_multi_tier_and_interact_propagate_failure(monkeypatch, capsys):
-    monkeypatch.setattr(orchestration, "run_multi_tier_swarm", lambda *a, **k: {"tier2_result": {"status": "failed"}})
-    assert demo_cli.main(["multi-tier", "goal"]) == 1
+def test_cli_interact_propagates_failure(monkeypatch, capsys):
     monkeypatch.setattr(orchestration, "run_agent_interaction", lambda *a, **k: {"turns": [{"result": {"status": "timeout"}}]})
     assert demo_cli.main(["interact", "goal"]) == 124
 

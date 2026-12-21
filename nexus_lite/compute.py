@@ -38,12 +38,9 @@ from typing import Any, Optional
 
 RESULT_MARKER = "__NEXUS_LITE_COMPUTE_JSON__:"
 
-# Non-kernel content, shipped only with include_extras: the whole `demos/` package
-# . The remote runner
-# (and nexus_lite.colab, which only lazy-imports demos.viz) never needs them.
-# `tracking.py` (optional MLflow adapter) is likewise host-side only.
+# Non-kernel content, shipped only with include_extras: the whole `demos/` package. The remote runner
+# (and nexus_lite.colab, which only lazy-imports demos.viz) never needs it.
 _OPTIONAL_EXTRA_DIRS = {"demos"}
-_OPTIONAL_EXTRA_FILES = {"tracking.py"}
 
 
 def pack_lite_bundle(include_extras: bool = True) -> tuple[bytes, str]:
@@ -59,10 +56,7 @@ def pack_lite_bundle(include_extras: bool = True) -> tuple[bytes, str]:
             rel = py_file.relative_to(pkg_root)
             if "__pycache__" in rel.parts:
                 continue
-            if not include_extras and (
-                rel.parts[0] in _OPTIONAL_EXTRA_DIRS
-                or (len(rel.parts) == 1 and rel.name in _OPTIONAL_EXTRA_FILES)
-            ):
+            if not include_extras and rel.parts[0] in _OPTIONAL_EXTRA_DIRS:
                 continue
             arcname = f"nexus_lite/{rel.as_posix()}"
             data = py_file.read_bytes()
