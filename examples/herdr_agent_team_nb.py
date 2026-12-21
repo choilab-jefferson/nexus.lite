@@ -141,14 +141,24 @@ os.environ["NEXUS_LITE_DIR"] = str(WORK / ".nexus")     # the bus lives in .nexu
 def herdr(*args):
     return json.loads(run("herdr", *args))["result"]
 
-STARTED_SERVER = "running" not in run("herdr", "status", "server", check=False)
+def server_running():
+    return "status: running" in run("herdr", "status", "server", check=False)
+
+STARTED_SERVER = not server_running()
 if STARTED_SERVER:
+    # the Colab kernel has no SHELL or TERM; panes need both
+    env = {**os.environ, "SHELL": os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh",
+           "TERM": os.environ.get("TERM") if os.environ.get("TERM") not in (None, "", "dumb") else "xterm-256color"}
     log = open(WORK / "herdr-server.log", "a")
-    subprocess.Popen(["herdr", "server"], stdout=log, stderr=log, start_new_session=True)
-    for _ in range(50):
-        if "running" in run("herdr", "status", "server", check=False):
+    server = subprocess.Popen(["herdr", "server"], stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                              env=env, start_new_session=True)
+    for _ in range(150):
+        if server_running() or server.poll() is not None:
             break
         time.sleep(0.2)
+    if not server_running():
+        raise RuntimeError(f"herdr server did not start (exit {server.poll()}):\n"
+                           + (WORK / "herdr-server.log").read_text()[-3000:])
 print(run("herdr", "status", "server").splitlines()[0])
 
 ws = herdr("workspace", "create", "--cwd", str(WORK), "--label", "agent-team", "--no-focus")
