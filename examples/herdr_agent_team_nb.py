@@ -35,8 +35,8 @@ into that agent ("you have unread bus messages"). It never acks and never forwar
 
 This notebook runs two Antigravity CLI (`agy`) agents, **builder** and **reviewer**, in herdr panes. They talk only
 over the bus: builder fixes a bug and asks reviewer for a review, reviewer answers. Colab ships `agy` pre-installed;
-if it is not signed in, the same flow runs with two small stand-in agents so every cell still works. A loom worker
-joins the same bus at the end.
+if it is not signed in, the agents run on [opencode](https://opencode.ai) with a free model, and without network
+access to that, on two small stand-in agents, so every cell still works. A loom worker joins the same bus at the end.
 
 Who decides what the agents do (roles, review rules, when to stop) is up to you: the tools carry no policy.
 """)
@@ -92,12 +92,16 @@ if not cfg.exists():
 ''')
 
 md("""
-## 2. Is `agy` signed in?
+## 2. Pick the agent: `agy`, else `opencode`, else stand-ins
 
 Colab pre-installs the Antigravity CLI. If it is not signed in yet, open **Terminal** in Colab, run `agy` once and
 log in, then rerun this cell. To keep the login across sessions, mount Drive here: `nexus_lite.colab.ensure_colab`
 links `~/.gemini` to Drive without overwriting files that are already there (the same step as in
-`nexus_lite_colab_demo.ipynb`). Without `agy` the rest of the notebook uses stand-in agents.
+`nexus_lite_colab_demo.ipynb`).
+
+Without a signed-in `agy`, the cell installs [opencode](https://opencode.ai) and uses one of its free models, which
+need no sign-up (the same fallback as `nexus_lite_colab_demo.ipynb`). If that is not reachable either, the rest of
+the notebook runs with two small stand-in agents.
 """)
 code(r'''
 USE_DRIVE = False   # set True to keep the agy login in Drive (MyDrive/.gemini)
@@ -105,19 +109,34 @@ if IN_COLAB and USE_DRIVE:
     from google.colab import drive
     from nexus_lite import colab
     drive.mount("/content/drive")
-    colab.ensure_colab(gemini_drive_path="/content/drive/MyDrive/.gemini")
+    colab.ensure_colab(gemini_drive_path="/content/drive/MyDrive/.gemini", install_opencode=False)
 
-AGY_READY = False
-if shutil.which("agy"):
-    try:  # no stdin, so a login prompt cannot hang the cell; a hang or error means stand-in agents
-        r = subprocess.run(["agy", "-p", "Reply with the single word READY.", "--print-timeout", "90s"],
-                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-        out = (r.stdout + r.stderr).lower()
-        AGY_READY = r.returncode == 0 and "ready" in out and not any(
-            w in out for w in ("not authenticated", "authentication required", "sign in", "login", "unauthorized"))
-    except subprocess.TimeoutExpired:
-        pass
-print("agy:", "signed in" if AGY_READY else "not available or not signed in -> stand-in agents")
+USE_OPENCODE = True                           # fall back to opencode when agy is not signed in
+OPENCODE_MODEL = "opencode/mimo-v2.6-flash-free"   # a free model; `opencode models` lists the others
+
+def answers_ready(cmd, timeout=120):
+    """True if the CLI answers READY. No stdin, so a login prompt cannot hang the cell."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    out = (r.stdout + r.stderr).lower()
+    return r.returncode == 0 and "ready" in out and not any(
+        w in out for w in ("not authenticated", "authentication required", "sign in", "login", "unauthorized"))
+
+PROBE = "Reply with the single word READY."
+AGENT = None   # "agy", "opencode" or None (stand-ins)
+if shutil.which("agy") and answers_ready(["agy", "-p", PROBE, "--print-timeout", "90s"]):
+    AGENT = "agy"
+elif USE_OPENCODE:
+    OPENCODE_BIN = Path.home() / ".opencode" / "bin"
+    os.environ["PATH"] = f"{OPENCODE_BIN}{os.pathsep}{os.environ['PATH']}"
+    if shutil.which("opencode") is None:
+        subprocess.run("curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path",
+                       shell=True, capture_output=True, timeout=300)
+    if shutil.which("opencode") and answers_ready(["opencode", "run", "-m", OPENCODE_MODEL, "--archived", PROBE]):
+        AGENT = "opencode"
+print("agents:", {"agy": "agy (signed in)", "opencode": f"opencode ({OPENCODE_MODEL})"}.get(AGENT, "stand-ins"))
 ''')
 
 md("""
@@ -127,11 +146,12 @@ md("""
 live: open **Terminal** and run `herdr` (detach again with the herdr prefix key, then `q`).
 """)
 code(r'''
-import json, time
+import json, re, time
 
 WORK.mkdir(parents=True, exist_ok=True)
 os.chdir(WORK)
 os.environ["NEXUS_LITE_DIR"] = str(WORK / ".nexus")     # the bus lives in .nexus/bus of this folder
+shutil.rmtree(WORK / ".nexus", ignore_errors=True)       # a rerun starts with an empty bus, not the last run's answers
 (WORK / "demo").mkdir(exist_ok=True)
 (WORK / "demo" / "slugify.py").write_text(
     'def slugify(title):\n'
@@ -169,7 +189,9 @@ PANES["reviewer"] = herdr("pane", "split", PANES["builder"], "--direction", "rig
 for name, pane in PANES.items():
     herdr("pane", "rename", pane, name)
     # the panes get the same PATH and bus as this notebook
-    tools = os.pathsep.join(dict.fromkeys([str(BIN), str(Path(shutil.which("nexus-lite")).parent)]))
+    tools = os.pathsep.join(dict.fromkeys(
+        [str(BIN), str(Path(shutil.which("nexus-lite")).parent)]
+        + ([str(Path(shutil.which(AGENT)).parent)] if AGENT else [])))
     run("herdr", "pane", "run", pane, f"export PATH=\"{tools}:$PATH\" NEXUS_LITE_DIR=\"{WORK / '.nexus'}\"")
 print(PANES)
 ''')
@@ -177,10 +199,10 @@ print(PANES)
 md("""
 ### Start the agents
 
-Each agent gets one role prompt that teaches it the three bus commands. With `agy`, `herdr agent start` names the
-agent, so the bridge can address it as `builder` or `reviewer`. `--dangerously-skip-permissions` lets `agy` run the
-bus commands without asking; use it only in a throwaway VM like this one. On first use `agy` asks whether to trust
-the folder; the cell answers yes because the notebook created that folder itself.
+Each agent gets one role prompt that teaches it the three bus commands. `herdr agent start` names the agent, so the
+bridge can address it as `builder` or `reviewer`. `--dangerously-skip-permissions` (agy) and `--auto` (opencode) let
+the agent run the bus commands without asking; use them only in a throwaway VM like this one. On first use `agy` asks
+whether to trust the folder; the cell answers yes because the notebook created that folder itself.
 """)
 code(r'''
 ROLE = {
@@ -224,10 +246,14 @@ for line in sys.stdin:
 def agent_status(name):
     return next((a["agent_status"] for a in herdr("agent", "list")["agents"] if a.get("name") == name), None)
 
-if AGY_READY:
+AGENT_ARGS = {"agy": ["--dangerously-skip-permissions"], "opencode": ["--auto"]}
+if AGENT == "opencode":   # the free model for both agents, set per folder
+    (WORK / "opencode.json").write_text(json.dumps({"$schema": "https://opencode.ai/config.json",
+                                                    "model": OPENCODE_MODEL}))
+if AGENT:
     for name, pane in PANES.items():
-        run("herdr", "agent", "start", name, "--kind", "agy", "--pane", pane, "--timeout", "120000",
-            "--", "--dangerously-skip-permissions", check=False)
+        run("herdr", "agent", "start", name, "--kind", AGENT, "--pane", pane, "--timeout", "120000",
+            "--", *AGENT_ARGS[AGENT], check=False)
         # On first use agy asks whether to trust the folder. This notebook created the folder, so it answers yes.
         for _ in range(60):
             if agent_status(name) == "idle":
@@ -261,7 +287,7 @@ if not BRIDGE.exists():
         "https://raw.githubusercontent.com/choilab-jefferson/nexus.lite/main/examples/herdr_bus_bridge.py")
     BRIDGE.write_bytes(Path(src).read_bytes() if Path(src).exists() else urllib.request.urlopen(src, timeout=60).read())
 
-bridge_log = open(WORK / "bridge.log", "a")
+bridge_log = open(WORK / "bridge.log", "w")
 bridge = subprocess.Popen([sys.executable, str(BRIDGE), "--workspace", "agent-team", "--grace", "5", "--poll", "2",
                            "--map", "builder=builder", "--map", "reviewer=reviewer"],
                           stdout=bridge_log, stderr=subprocess.STDOUT)
@@ -281,6 +307,9 @@ print(run("nexus-lite", "bus", "send", "builder", TASK, "--sender", "lead", "--k
 
 r = subprocess.run(["nexus-lite", "bus", "wait", "--target", "lead", "--timeout", "600"], capture_output=True, text=True)
 print("lead inbox:" if r.returncode == 0 else f"no answer yet (exit {r.returncode})", r.stdout.strip())
+seqs = [int(s) for s in re.findall(r"\bseq=(\d+)", r.stdout)]
+if seqs:  # lead acks what it read, like the agents do
+    run("nexus-lite", "bus", "ack", "lead", str(max(seqs)))
 ''')
 
 code(r'''
@@ -319,7 +348,7 @@ bus_dir = run("nexus-lite", "bus", "where").strip()
 with LoomAdapter().serve(bus_dir, "worker1", provider=provider, workspace=str(WORK / "demo"),
                          max_turns=3, idle_timeout=300) as w:
     t = w.task("Read slugify.py and add three doctest examples to its docstring.",
-               constraints={"max_turns": 6}, timeout=300)
+               constraints={"max_turns": 15}, timeout=300)
     print(t.status, t.exit_code, (t.body or "")[:300])
     w.stop("done")
 ''')
@@ -337,7 +366,7 @@ md("""
 ## Where to go next
 
 - Keep the bridge running under systemd or launchd on your own machine; the same three commands work there.
-- Swap `agy` for any agent herdr recognizes (`claude`, `codex`, `gemini`, `opencode`, ...): only `--kind` changes.
+- Swap the agent for any other one herdr recognizes (`claude`, `codex`, `gemini`, ...): only `--kind` and its flags change.
 - Write your own policy on top: who reviews whom, when to merge, when to stop.
 """)
 
