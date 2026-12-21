@@ -64,8 +64,8 @@ if shutil.which("nexus-lite") is None:
 
 from nexus_lite import loom
 LOOM_VERSION = "0.7.0"   # the latest loom release
-if not loom.find_loom():
-    os.environ["LOOM_BIN"] = str(loom.install_loom(LOOM_VERSION))   # release checksums.txt, sha256-verified
+if not loom.find_loom() or loom.probe().version != f"v{LOOM_VERSION}":   # none yet, or an older one
+    os.environ["LOOM_BIN"] = str(loom.install_loom(LOOM_VERSION, dest=BIN / "loom"))   # release checksums.txt, sha256-verified
 from importlib.metadata import version
 print("nexus-lite", version("nexus-lite"))
 print("loom:", loom.probe().version)
@@ -135,7 +135,7 @@ elif USE_OPENCODE:
     if shutil.which("opencode") is None:
         subprocess.run("curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path",
                        shell=True, capture_output=True, timeout=300)
-    if shutil.which("opencode") and answers_ready(["opencode", "run", "-m", OPENCODE_MODEL, "--archived", PROBE]):
+    if shutil.which("opencode") and answers_ready(["opencode", "run", "--standalone", "-m", OPENCODE_MODEL, "--archived", PROBE]):
         AGENT = "opencode"
 print("agents:", {"agy": "agy (signed in)", "opencode": f"opencode ({OPENCODE_MODEL})"}.get(AGENT, "stand-ins"))
 ''')
@@ -182,6 +182,9 @@ if STARTED_SERVER:
                            + (WORK / "herdr-server.log").read_text()[-3000:])
 print(run("herdr", "status", "server").splitlines()[0])
 
+for old in herdr("workspace", "list")["workspaces"]:   # a workspace left by an earlier run keeps its agents' names
+    if old.get("label") == "agent-team":
+        run("herdr", "workspace", "close", old["workspace_id"], check=False)
 ws = herdr("workspace", "create", "--cwd", str(WORK), "--label", "agent-team", "--no-focus")
 WS_ID = ws["workspace"]["workspace_id"]
 PANES = {"builder": ws["root_pane"]["pane_id"]}
@@ -247,7 +250,8 @@ for line in sys.stdin:
 def agent_status(name):
     return next((a["agent_status"] for a in herdr("agent", "list")["agents"] if a.get("name") == name), None)
 
-AGENT_ARGS = {"agy": ["--dangerously-skip-permissions"], "opencode": ["--auto"]}
+# --standalone: each opencode gets its own server; a shared background server left by an earlier run can hang it
+AGENT_ARGS = {"agy": ["--dangerously-skip-permissions"], "opencode": ["--auto", "--standalone"]}
 if AGENT == "opencode":   # the free model for both agents, set per folder
     (WORK / "opencode.json").write_text(json.dumps({"$schema": "https://opencode.ai/config.json",
                                                     "model": OPENCODE_MODEL}))
@@ -263,7 +267,15 @@ if AGENT:
                 run("herdr", "pane", "send-keys", pane, "Enter")
             time.sleep(2)
         print(name, agent_status(name))
-        run("herdr", "agent", "prompt", name, ROLE[name], "--wait", "--timeout", "180000")
+        time.sleep(3)   # an agent can report idle before its prompt box takes input
+        for attempt in range(3):   # retry only when herdr saw no reaction to the prompt
+            r = subprocess.run(["herdr", "agent", "prompt", name, ROLE[name], "--wait", "--timeout", "180000"],
+                               capture_output=True, text=True)
+            if r.returncode == 0 or "agent_prompt_stalled" not in r.stdout + r.stderr:
+                break
+            time.sleep(5)
+        if r.returncode:
+            raise RuntimeError(f"herdr agent prompt {name} -> {r.returncode}\n{(r.stdout + r.stderr).strip()}")
 else:
     (WORK / "standin_agent.py").write_text(STANDIN)
     for name, pane in PANES.items():
