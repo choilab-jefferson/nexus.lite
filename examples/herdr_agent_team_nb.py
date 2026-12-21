@@ -63,8 +63,9 @@ if shutil.which("nexus-lite") is None:
     run(sys.executable, "-m", "pip", "install", "-q", "-U", "nexus-lite")
 
 from nexus_lite import loom
+LOOM_VERSION = "0.7.0"   # the latest loom release
 if not loom.find_loom():
-    os.environ["LOOM_BIN"] = str(loom.install_loom())   # pinned release, sha256-verified
+    os.environ["LOOM_BIN"] = str(loom.install_loom(LOOM_VERSION))   # release checksums.txt, sha256-verified
 from importlib.metadata import version
 print("nexus-lite", version("nexus-lite"))
 print("loom:", loom.probe().version)
